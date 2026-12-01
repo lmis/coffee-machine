@@ -74,6 +74,7 @@ func state() map[string]any {
 	return map[string]any{
 		"recipes":      recipes,
 		"recipeId":     recipeID,
+		"zoneKey":      human.ZoneKey(int(p.ZoneOffset), int(p.DST)),
 		"date":         date,
 		"t":            m.Time,
 		"mode":         c.Mode().String(),

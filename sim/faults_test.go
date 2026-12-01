@@ -168,7 +168,7 @@ func TestIgnoresSecondOrderWhileBrewing(t *testing.T) {
 	h.Run(1000)
 	h.M.Press(ButtonEspresso)
 	h.Run(1000)
-	if r := h.C.Recipe(); r == nil || r.Name() != "doppio" {
+	if r := h.C.Recipe(); r == nil || r.Name() != "Doppio" {
 		t.Fatalf("recipe changed to %v", r)
 	}
 	h.RunUntil(10*60*1000, Idle)

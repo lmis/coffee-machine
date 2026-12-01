@@ -301,6 +301,16 @@ func Zone(off, rule int) string {
 	return fmt.Sprintf("UTC%s%02d:%02d%s", sign, off/60, off%60, r)
 }
 
+// ZoneKey formats a zone the way the zone command takes it: "+01:00 eu".
+func ZoneKey(off, rule int) string {
+	sign := "+"
+	if off < 0 {
+		sign, off = "-", -off
+	}
+	r := map[int]string{board.DSTNone: "none", board.DSTEU: "eu", board.DSTUS: "us"}[rule]
+	return fmt.Sprintf("%s%02d:%02d %s", sign, off/60, off%60, r)
+}
+
 // LocalTime formats UTC minutes as local date and time in a zone.
 func LocalTime(utc uint32, off, rule int) string {
 	p := controller.Prefs{ZoneOffset: int16(off), DST: uint8(rule)}

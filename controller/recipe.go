@@ -97,7 +97,7 @@ var DefaultRecipes = [NumRecipes]RecipeDef{
 }
 
 // DefaultNames are the factory names of the recipe slots.
-var DefaultNames = [NumRecipes]string{"espresso", "doppio", "ristretto", "lungo", "americano", "hot water"}
+var DefaultNames = [NumRecipes]string{"Espresso", "Doppio", "Ristretto", "Lungo", "Americano", "Hot water"}
 
 // String is the factory name of a slot (the machine may have renamed it).
 func (id RecipeID) String() string {
@@ -107,14 +107,33 @@ func (id RecipeID) String() string {
 	return "?"
 }
 
-// LookupRecipe finds a slot by its factory name.
+// LookupRecipe finds a slot by its factory name, ignoring case.
 func LookupRecipe(name string) (RecipeID, bool) {
 	for i := RecipeID(0); i < NumRecipes; i++ {
-		if DefaultNames[i] == name {
+		if foldEqual(DefaultNames[i], name) {
 			return i, true
 		}
 	}
 	return 0, false
+}
+
+func foldEqual(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if x >= 'A' && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if y >= 'A' && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 func clamp16(v *int16, lo, hi int16) bool {

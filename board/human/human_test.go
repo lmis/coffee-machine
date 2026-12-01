@@ -57,7 +57,7 @@ func TestDecode(t *testing.T) {
 		"K":                                      "ok",
 		"K 1":                                    "ok, clamped to limits",
 		"X 3":                                    "error: no clock fitted",
-		"E 173100 6 1 602":                       "[173.1 s] doppio ready, 60.2 ml",
+		"E 173100 6 1 602":                       "[173.1 s] Doppio ready, 60.2 ml",
 		"E 0 1 1 0":                              "[0.0 s] boot: watchdog",
 		"P 935 95 120 45 60 1":                   "temp 93.5 C | dose 9.5 g | shot 120% | idle 45 min | zone UTC+01:00 EU",
 		"PS 1 31 405 540":                        "sched 1 MTWTF-- 06:45-09:00",
@@ -66,9 +66,9 @@ func TestDecode(t *testing.T) {
 		"C 65535 0 0 0 0":                        "no clock",
 		"C 0 13911780 60 1 1":                    "Sun 2026-06-14 01:00 (summer time)",
 		"L 3 2 420 7 7":                          "#3 boot 2 Mon 07:00 abort: no flow",
-		"TD 1 2 0 0 0 0":                         "drinks 3 | espresso 1 | doppio 2",
+		"TD 1 2 0 0 0 0":                         "drinks 3 | Espresso 1 | Doppio 2",
 		"TF 0 0 0 1 0 0 0 0 0 0":                 "faults | no cup 1",
-		"S 1 0 0 1 4 921 920 90 1 0 0 0 3495 12": "mode brewing doppio: extract",
+		"S 1 0 0 1 4 921 920 90 1 0 0 0 3495 12": "mode brewing Doppio: extract",
 		"T 2 1 4 4 1200 360 300 100 240 260 1000 3680": "shots 4 | extraction min/avg/max 24.0/25.0/26.0 s | brew temp avg 92.0 C",
 	}
 	for in, want := range cases {

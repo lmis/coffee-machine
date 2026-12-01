@@ -62,6 +62,7 @@ h1 { font-family: var(--display); font-weight: 700; font-size: 2.3rem; letter-sp
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
 
+.leftcol { display: grid; gap: 18px; min-width: 0; }
 .main { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 @media (max-width: 860px) { .main { grid-template-columns: minmax(0, 1fr); } }
 
@@ -178,7 +179,7 @@ canvas { width: 100%; height: 170px; display: block; }
   <header>
     <div>
       <h1>Doppio Bench</h1>
-      <p class="sub">The coffee machine's complete Arduino firmware and a physics model of the machine, compiled to WebAssembly and running live in this page. Pins, EEPROM, watchdog and serial port are simulated; the code driving them is the code that ships.</p>
+      <p class="sub">A bean-to-cup espresso machine that lives entirely in software: its Arduino firmware, its touchscreen and a physics model of the boiler, pump, grinder and brewer, all in Go, compiled to WebAssembly and running live in this page. Tap the screen, order a drink, then try breaking something.</p>
     </div>
     <div class="clock">
       <span class="t" id="clock">0.0 s</span>
@@ -195,6 +196,7 @@ canvas { width: 100%; height: 170px; display: block; }
   <div id="error" class="err" hidden></div>
 
   <div class="main">
+    <div class="leftcol">
     <section class="card machine" aria-label="Machine cutaway">
       <svg viewBox="0 0 640 520" role="img" aria-label="Cutaway of the coffee machine">
         <defs>
@@ -297,6 +299,17 @@ canvas { width: 100%; height: 170px; display: block; }
         <line x1="20" y1="503" x2="620" y2="503" stroke="var(--line)" stroke-width="2"/>
       </svg>
     </section>
+    <section class="card" aria-label="Boiler temperature">
+      <p class="label">Boiler, last 4 minutes of machine time</p>
+      <canvas id="chart" height="170"></canvas>
+      <div class="legend">
+        <span><i style="background: var(--heat)"></i>Water temperature</span>
+        <span><i style="background: var(--muted)"></i>Thermistor reading</span>
+        <span><i style="background: var(--ok)"></i>Setpoint</span>
+        <span><i style="background: var(--water-soft); height: 10px"></i>Pump running</span>
+      </div>
+    </section>
+    </div>
 
     <div class="panel">
       <section class="card touch" aria-label="Touchscreen">
@@ -348,16 +361,6 @@ canvas { width: 100%; height: 170px; display: block; }
     </div>
   </div>
 
-  <section class="card" aria-label="Boiler temperature">
-    <p class="label">Boiler, last 4 minutes of machine time</p>
-    <canvas id="chart" height="170"></canvas>
-    <div class="legend">
-      <span><i style="background: var(--heat)"></i>Water temperature</span>
-      <span><i style="background: var(--muted)"></i>Thermistor reading</span>
-      <span><i style="background: var(--ok)"></i>Setpoint</span>
-      <span><i style="background: var(--water-soft); height: 10px"></i>Pump running</span>
-    </div>
-  </section>
 
   <section class="card" aria-label="Test bench">
     <p class="label">Test bench</p>
@@ -602,6 +605,14 @@ canvas { width: 100%; height: 170px; display: block; }
       if (b.textContent !== n) b.textContent = n;
     });
     $("date").textContent = s.date;
+    const zs = $("zoneSel");
+    if (document.activeElement !== zs && zs.value !== s.zoneKey) {
+      if (![...zs.options].some((o) => o.value === s.zoneKey)) {
+        const o = document.createElement("option"); o.value = s.zoneKey; o.textContent = "UTC" + s.zoneKey.replace(" none", "").replace(" eu", " · EU summer time").replace(" us", " · US summer time");
+        zs.appendChild(o);
+      }
+      zs.value = s.zoneKey;
+    }
     updateRecipeTable(s.recipes);
 
     // recipe progress

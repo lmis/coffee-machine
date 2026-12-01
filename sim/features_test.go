@@ -211,14 +211,14 @@ func TestStatsCountAndPersist(t *testing.T) {
 	}
 	out := b.Type("stats")
 	t.Log("\n" + out)
-	mustContain(t, out, "drinks 3", "doppio 2", "espresso 1", "shots 5", "no cup 1", "boots 2")
+	mustContain(t, out, "drinks 3", "Doppio 2", "Espresso 1", "shots 5", "no cup 1", "boots 2")
 	mustContain(t, b.Type("log"), "abort: no cup")
 }
 
 func TestEventsStreamToSerial(t *testing.T) {
 	b := NewBench()
 	benchBrew(t, b, controller.Doppio)
-	mustContain(t, b.Text(), "boot: power on", "order doppio", "grind 9.0", "shot pulled in", "doppio ready, 60.")
+	mustContain(t, b.Text(), "boot: power on", "order Doppio", "grind 9.0", "shot pulled in", "Doppio ready, 60.")
 }
 
 func TestEEPROMWearIsSmall(t *testing.T) {

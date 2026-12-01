@@ -68,7 +68,7 @@ func TestRecipeFactoryReset(t *testing.T) {
 	b.Type("recipe 3 name Mine")
 	b.Type("recipe 3 shot 50")
 	mustContain(t, b.Type("recipe 3 reset"), "ok")
-	if got := board.RecipeName(b.E, 2); got != "ristretto" {
+	if got := board.RecipeName(b.E, 2); got != "Ristretto" {
 		t.Errorf("name %q after reset", got)
 	}
 	if b.FW.Ctrl.Recipes()[2] != controller.DefaultRecipes[2] {
@@ -81,7 +81,7 @@ func TestCorruptRecipesFallBackToFactory(t *testing.T) {
 	b.Type("recipe 1 name Broken")
 	b.E.B[448+20] ^= 0xff
 	b.PowerCycle()
-	if got := board.RecipeName(b.E, 0); got != "espresso" {
+	if got := board.RecipeName(b.E, 0); got != "Espresso" {
 		t.Errorf("name %q after corruption", got)
 	}
 	benchBrew(t, b, controller.Doppio)

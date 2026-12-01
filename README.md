@@ -1,34 +1,38 @@
 # coffee-machine
 
-Bean-to-cup espresso machine firmware in Go, small enough for an Arduino Uno
-(TinyGo), with a physics simulator and a browser test bench.
+A bean-to-cup espresso machine that lives entirely in software, written in
+Go. It has the firmware a real one would run, a touchscreen, and a physics
+model of the boiler, pump, grinder and brewer to run them against. You can
+use it in the browser or in a terminal.
 
-It makes a **doppio** (18 g, 60 ml, 91–93 °C) plus espresso, ristretto,
-lungo, americano and hot water, made to your settings. It has a weekly
-warm-up schedule, standby, an event log, lifetime stats, and a hardware
-watchdog that recovers from crashes.
-
-It has a 2.8″ touchscreen, run by a Raspberry Pi Pico that talks to the
-Uno over serial.
+It makes a **doppio** (18 g, 60 ml, brewed at 91–93 °C) and five other
+drinks, all renamable and editable. It has a weekly warm-up schedule with
+proper time zones and daylight saving, standby, an event log, lifetime
+stats, and a watchdog that recovers from firmware crashes. You can break
+the pump, the heater, the brewer or the thermistor and watch it cope.
 
 ![The touchscreen](docs/screens/touch-1-home-heating.png)
 ![The browser test bench making a doppio](docs/screens/01-doppio-brewing.png)
 
-**Uno budget:** 29.0 KB of 32 KB flash, 1.2 KB of 2 KB RAM, no heap.
-**Pico budget:** 132 KB of 2 MB flash, 167 KB of 264 KB RAM, including the
-150 KB frame buffer.
+The code is real firmware, not a mock-up. The controller is written for an
+8-bit Arduino Uno and builds with TinyGo to 29.0 KB of the Uno's 32 KB
+flash and 1.2 KB of its 2 KB RAM, with no heap. The touchscreen code builds
+for a Raspberry Pi Pico. The simulator runs exactly that code against
+simulated pins, EEPROM, clock and serial port.
 
 ## Run it
 
 ```sh
-go test ./...                               # 60+ tests, about 2 s
-go run ./cmd/coffeesim -drink americano     # watch a drink in the terminal
-web/build.sh && python3 -m http.server -d web 8000   # browser test bench
-tinygo flash -target=arduino -gc=none ./firmware/arduino
-tinygo flash -target=pico ./firmware/touch-pico
-go run ./cmd/coffeeterm -port /dev/ttyACM0  # talk to a real machine
-go run ./cmd/fontgen                        # regenerate touchscreen fonts and icons
+web/build.sh && python3 -m http.server -d web 8000   # the browser bench: open http://localhost:8000
+go run ./cmd/coffeesim -drink americano              # watch a drink in the terminal
+go test ./...                                        # 90+ tests, about 2 s
 ```
+
+In the browser bench:
+- tap the touchscreen or the hard buttons to order
+- edit settings, recipes and the schedule
+- type console commands (`help` lists them)
+- skip ahead in time, pull the cup away, drain the tank, or crash the firmware
 
 CI runs the tests, builds both firmwares with TinyGo on every push, and
 checks that the generated touchscreen assets are up to date.
@@ -246,7 +250,24 @@ recipes, `P field value` settings, `W id field value` recipe, `N id name`
 rename, `F id` factory recipe, `S n days from to` schedule, `c [utc]` clock,
 `b id` brew, `x` cancel, `o 0|1` standby.
 
-## Safety
+## Hardware
+
+Nothing here has been built. The sections below describe the machine the
+firmware is written for, in case anyone does. A realistic route is a
+second-hand bean-to-cup machine whose control board is replaced: it
+supplies the brew unit, grinder, pump and thermoblock. Expect firmware
+changes for the donor's brew-unit switches, a PID loop for a fast
+thermoblock, and sensor calibration. Mains, water and 15 bar together
+deserve respect.
+
+```sh
+tinygo flash -target=arduino -gc=none ./firmware/arduino
+tinygo flash -target=pico ./firmware/touch-pico
+go run ./cmd/coffeeterm -port /dev/ttyACM0  # talk to a machine over USB serial
+go run ./cmd/fontgen                        # regenerate touchscreen fonts and icons
+```
+
+### Safety
 
 Checked on every tick, independent of the recipe:
 
@@ -264,7 +285,7 @@ or cancel. Low water, low beans or a full bin refuse an order up front
 thermal fuse or thermostat in series; firmware protection is a second line of
 defence, not the first.
 
-## Wiring (Arduino Uno)
+### Wiring (Arduino Uno)
 
 | Pin | Direction | Connection |
 |---|---|---|
@@ -287,7 +308,7 @@ defence, not the first.
 Panel LEDs on the 74HC595 Q0–Q7: ready, busy, error, water low, beans low,
 bin full, need cup, standby.
 
-## Calibration
+### Calibration
 
 `controller.DefaultConfig` holds grind rate, temperature bands and
 timeouts; `board.FlowPulsesPerLitre` the flow meter. Calibrate the grinder

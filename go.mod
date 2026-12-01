@@ -5,7 +5,6 @@ go 1.24.7
 require (
 	golang.org/x/image v0.23.0
 	tinygo.org/x/drivers v0.30.0
-	tinygo.org/x/tinyfont v0.5.0
 )
 
 require (
