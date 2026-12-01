@@ -5,11 +5,13 @@
 //	tinygo flash -target=arduino ./firmware/arduino
 //
 // Everything interesting lives in board.Firmware and controller, which
-// are tested on the desktop against the simulator. This file only maps
-// pins. See README.md for the wiring.
+// are tested on the desktop against the simulator. This file maps pins and
+// talks to the chip's watchdog, EEPROM and I²C real-time clock. See
+// README.md for the wiring.
 package main
 
 import (
+	"device/avr"
 	"machine"
 	"time"
 
@@ -22,13 +24,12 @@ var (
 		board.AnalogBoilerTemp: {Pin: machine.ADC0},
 		board.AnalogBrewerPos:  {Pin: machine.ADC1},
 		board.AnalogButtons:    {Pin: machine.ADC2},
+		board.AnalogSupplies:   {Pin: machine.ADC3},
 	}
 	inputs = [...]machine.Pin{
 		board.InFlowMeter: machine.D2,
 		board.InCup:       machine.D9,
-		board.InWaterLow:  machine.ADC3, // A3 used as digital input
-		board.InBeansLow:  machine.ADC4, // A4
-		board.InBinFull:   machine.ADC5, // A5
+		board.InWaterLow:  machine.D12,
 	}
 	outputs = [...]machine.Pin{
 		board.OutHeater:    machine.D3,
@@ -40,15 +41,149 @@ var (
 	}
 	ledLatch = machine.D10
 	ledData  = machine.D11
-	ledClock = machine.D12
-	alive    = machine.D13 // on-board LED, blinks while the loop runs
+	ledClock = machine.D13 // also the on-board LED: it flickers when the panel changes
 )
+
+// ---- watchdog (ATmega328P datasheet §10.9) ----
+
+const (
+	wdtWDCE = 1 << 4
+	wdtWDE  = 1 << 3
+	wdt500  = 0x05 // WDP2|WDP0: ~0.5 s
+	mcuWDRF = 1 << 3
+	mcuBORF = 1 << 2
+	mcuEXTF = 1 << 1
+)
+
+// bootReason reads and clears the reset flags, and disables the watchdog
+// left running by a watchdog reset (it would otherwise fire again in 16 ms).
+func bootReason() controller.BootReason {
+	flags := avr.MCUSR.Get()
+	avr.MCUSR.Set(0)
+	avr.Asm("cli")
+	avr.Asm("wdr")
+	avr.WDTCSR.Set(wdtWDCE | wdtWDE)
+	avr.WDTCSR.Set(0)
+	avr.Asm("sei")
+	switch {
+	case flags&mcuWDRF != 0:
+		return controller.BootWatchdog
+	case flags&mcuBORF != 0:
+		return controller.BootBrownOut
+	case flags&mcuEXTF != 0:
+		return controller.BootReset
+	}
+	return controller.BootPowerOn
+}
+
+func startWatchdog() {
+	avr.Asm("cli")
+	avr.Asm("wdr")
+	avr.WDTCSR.Set(wdtWDCE | wdtWDE)
+	avr.WDTCSR.Set(wdtWDE | wdt500) // reset mode, no interrupt
+	avr.Asm("sei")
+}
+
+// ---- EEPROM (datasheet §8.6) ----
+
+const (
+	eeRE  = 1 << 0
+	eePE  = 1 << 1
+	eeMPE = 1 << 2
+)
+
+type eeprom struct{}
+
+func (eeprom) wait() {
+	for avr.EECR.Get()&eePE != 0 {
+		avr.Asm("wdr") // a write takes ~3.4 ms; keep the watchdog happy
+	}
+}
+
+func (e eeprom) Load(addr uint16) byte {
+	e.wait()
+	avr.EEARH.Set(uint8(addr >> 8))
+	avr.EEARL.Set(uint8(addr))
+	avr.EECR.Set(eeRE)
+	return avr.EEDR.Get()
+}
+
+func (e eeprom) Store(addr uint16, b byte) {
+	e.wait()
+	avr.EEARH.Set(uint8(addr >> 8))
+	avr.EEARL.Set(uint8(addr))
+	avr.EEDR.Set(b)
+	avr.Asm("cli")
+	avr.EECR.Set(eeMPE)
+	avr.EECR.Set(eeMPE | eePE)
+	avr.Asm("sei")
+}
+
+// ---- I²C with timeouts, for the DS3231 clock (datasheet §21) ----
+//
+// TinyGo's driver waits forever on a stuck bus and ignores NACKs; a missing
+// clock module must not hang the coffee machine, so this one gives up.
+
+const (
+	twINT = 1 << 7
+	twEA  = 1 << 6
+	twSTA = 1 << 5
+	twSTO = 1 << 4
+	twEN  = 1 << 2
+	rtc   = 0x68
+)
+
+func twWait() bool {
+	for i := 0; i < 2000; i++ {
+		if avr.TWCR.Get()&twINT != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func twStatus() uint8 { return avr.TWSR.Get() & 0xf8 }
+
+func twStart(addr uint8) bool {
+	avr.TWCR.Set(twINT | twSTA | twEN)
+	if !twWait() || (twStatus() != 0x08 && twStatus() != 0x10) {
+		return false
+	}
+	avr.TWDR.Set(addr)
+	avr.TWCR.Set(twINT | twEN)
+	return twWait() && (twStatus() == 0x18 || twStatus() == 0x40)
+}
+
+func twWrite(b uint8) bool {
+	avr.TWDR.Set(b)
+	avr.TWCR.Set(twINT | twEN)
+	return twWait() && twStatus() == 0x28
+}
+
+func twRead(ack bool) (uint8, bool) {
+	cr := uint8(twINT | twEN)
+	if ack {
+		cr |= twEA
+	}
+	avr.TWCR.Set(cr)
+	ok := twWait()
+	return avr.TWDR.Get(), ok
+}
+
+func twStop() { avr.TWCR.Set(twINT | twEN | twSTO) }
+
+func bcd(b uint8) uint16   { return uint16(b>>4)*10 + uint16(b&0x0f) }
+func tobcd(v uint16) uint8 { return uint8(v/10)<<4 | uint8(v%10) }
+
+// ---- pins ----
 
 type pins struct{}
 
 func (pins) Analog(ch board.Analog) uint16   { return adcs[ch].Get() }
 func (pins) Read(p board.Input) bool         { return inputs[p].Get() }
 func (pins) Write(p board.Output, high bool) { outputs[p].Set(high) }
+func (pins) Kick()                           { avr.Asm("wdr") }
+
 func (pins) ShiftOut(b uint8) {
 	ledLatch.Low()
 	for i := 7; i >= 0; i-- {
@@ -59,13 +194,44 @@ func (pins) ShiftOut(b uint8) {
 	ledLatch.High()
 }
 
+// Clock reads seconds..day from the DS3231 and returns minutes since
+// Monday 00:00 (the clock's day register is set with 1 = Monday).
+func (pins) Clock() (uint16, bool) {
+	var r [4]uint8
+	ok := twStart(rtc<<1) && twWrite(0) && twStart(rtc<<1|1)
+	for i := 0; ok && i < 4; i++ {
+		r[i], ok = twRead(i < 3)
+	}
+	twStop()
+	min, hour, day := bcd(r[1]&0x7f), bcd(r[2]&0x3f), uint16(r[3]&0x07)
+	if !ok || r[2]&0x40 != 0 || min > 59 || hour > 23 || day < 1 || day > 7 {
+		return 0, false // missing module, 12-hour mode or garbage
+	}
+	return (day-1)*controller.MinutesPerDay + hour*60 + min, true
+}
+
+func (pins) SetClock(m uint16) bool {
+	day, t := m/controller.MinutesPerDay, m%controller.MinutesPerDay
+	ok := twStart(rtc<<1) && twWrite(0) &&
+		twWrite(0) && twWrite(tobcd(t%60)) && twWrite(tobcd(t/60)) && twWrite(uint8(day+1))
+	twStop()
+	return ok
+}
+
+// serial adapts the UART for console output.
+type serial struct{}
+
+func (serial) WriteByte(c byte) error { return machine.Serial.WriteByte(c) }
+
 func main() {
+	reason := bootReason()
+
 	// Outputs first, and low, so nothing switches on during boot.
 	for _, p := range outputs {
 		p.Configure(machine.PinConfig{Mode: machine.PinOutput})
 		p.Low()
 	}
-	for _, p := range [...]machine.Pin{ledLatch, ledData, ledClock, alive} {
+	for _, p := range [...]machine.Pin{ledLatch, ledData, ledClock} {
 		p.Configure(machine.PinConfig{Mode: machine.PinOutput})
 		p.Low()
 	}
@@ -76,27 +242,20 @@ func main() {
 	for i := range adcs {
 		adcs[i].Configure(machine.ADCConfig{})
 	}
+	// I²C at 100 kHz: TWBR = (16 MHz / 100 kHz - 16) / 2.
+	avr.TWSR.Set(0)
+	avr.TWBR.Set(72)
+	avr.TWCR.Set(twEN)
 
-	fw := board.NewFirmware(pins{})
+	fw := board.NewFirmware(pins{}, eeprom{}, serial{}, reason)
+	startWatchdog()
+
 	start := time.Now()
-	var lastReport uint32
-	var lastMode controller.Mode = 255
-	var lastStep controller.Op = 255
-
 	for {
-		now := uint32(time.Since(start).Milliseconds())
-		if !fw.Poll(now) {
-			continue
+		for machine.Serial.Buffered() > 0 {
+			b, _ := machine.Serial.ReadByte()
+			fw.Input(b)
 		}
-		c := fw.Ctrl
-		st := c.CurrentStep().Op
-		if c.Mode() != lastMode || st != lastStep || now-lastReport >= 5000 {
-			lastMode, lastStep, lastReport = c.Mode(), st, now
-			alive.Set(!alive.Get())
-			// println needs no fmt and fits on an Uno.
-			println(now/1000, "s", c.Mode().String(), st.String(),
-				"T=", fw.In.BoilerTemp, "pos=", fw.In.BrewerPos,
-				"flow=", fw.In.FlowTotal, "fault:", c.Fault().String())
-		}
+		fw.Poll(uint32(time.Since(start).Milliseconds()))
 	}
 }

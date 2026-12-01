@@ -22,7 +22,9 @@ type Harness struct {
 
 // NewHarness returns a cold machine with the default controller.
 func NewHarness() *Harness {
-	return &Harness{M: New(), C: controller.New(controller.DefaultConfig)}
+	c := controller.New(controller.DefaultConfig, controller.DefaultPrefs)
+	c.Boot(controller.BootPowerOn)
+	return &Harness{M: New(), C: c}
 }
 
 // Tick runs one control period.

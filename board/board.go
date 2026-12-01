@@ -1,11 +1,14 @@
-// Package board turns raw electrical values into controller units. It is
-// pure integer Go with no hardware imports, so it runs on the Arduino and
-// can be unit-tested on the desktop.
+// Package board turns raw electrical values into controller units and runs
+// the firmware main loop, console and persistence. It is pure integer Go
+// with no hardware imports, so it runs on the Arduino and can be tested on
+// the desktop against the simulator.
 package board
+
+import "github.com/lmis/coffee-machine/controller"
 
 // thermistorTable maps a 16-bit ADC reading to deci-°C for a 100 kΩ
 // B3950 NTC on the low side of a 4.7 kΩ pull-up to Vref. ADC readings fall
-// as temperature rises. Generated with the Steinhart–Hart beta equation.
+// as temperature rises. Generated with the beta equation.
 var thermistorTable = [...]struct {
 	adc  uint16
 	temp int16
@@ -66,33 +69,87 @@ func PotPercent(adc uint16) int32 {
 	return int32((uint32(adc)*100 + 32767) / 65535)
 }
 
-// Buttons on one analog pin: a 10 kΩ pull-up to Vref, and each button
-// pulls the pin to ground through its own resistor:
+// Buttons share one analog pin: a 10 kΩ pull-up to Vref, and each button
+// pulls the pin to ground through its own resistor. The resistor values
+// are spaced so that ±5 % parts still decode correctly.
 //
-//	Espresso  0 Ω     -> 0.00 Vref
-//	Doppio    2.2 kΩ  -> 0.18 Vref
-//	Cancel    4.7 kΩ  -> 0.32 Vref
-//	(none)            -> 1.00 Vref
-type Button uint8
+//	Espresso   0 Ω     0.00 Vref
+//	Doppio     1 kΩ    0.09
+//	Ristretto  2.2 kΩ  0.18
+//	Lungo      3.9 kΩ  0.28
+//	Americano  6.8 kΩ  0.40
+//	Hot water  12 kΩ   0.55
+//	Cancel     22 kΩ   0.69
+//	(none)             1.00
+var buttonLadder = [...]struct {
+	below uint16 // reading is below this threshold (midpoint to the next)
+	b     controller.Button
+}{
+	{2949, controller.BtnEspresso},
+	{8847, controller.BtnDoppio},
+	{15073, controller.BtnRistretto},
+	{22479, controller.BtnLungo},
+	{31129, controller.BtnAmericano},
+	{40370, controller.BtnHotWater},
+	{55050, controller.BtnCancel},
+}
 
-const (
-	ButtonNone Button = iota
-	ButtonEspresso
-	ButtonDoppio
-	ButtonCancel
-)
+// ButtonResistor is the ladder resistor for each button, in ohms (for the
+// README, the simulator and tests). -1 means no button.
+func ButtonResistor(b controller.Button) float64 {
+	switch b {
+	case controller.BtnEspresso:
+		return 0
+	case controller.BtnDoppio:
+		return 1000
+	case controller.BtnRistretto:
+		return 2200
+	case controller.BtnLungo:
+		return 3900
+	case controller.BtnAmericano:
+		return 6800
+	case controller.BtnHotWater:
+		return 12000
+	case controller.BtnCancel:
+		return 22000
+	}
+	return -1
+}
 
 // DecodeButtons classifies a 16-bit ADC reading of the button ladder.
-func DecodeButtons(adc uint16) Button {
-	switch {
-	case adc < 5900: // < 0.09 Vref
-		return ButtonEspresso
-	case adc < 16400: // < 0.25 Vref
-		return ButtonDoppio
-	case adc < 43000: // < 0.66 Vref
-		return ButtonCancel
+func DecodeButtons(adc uint16) controller.Button {
+	for _, e := range buttonLadder {
+		if adc < e.below {
+			return e.b
+		}
 	}
-	return ButtonNone
+	return controller.BtnNone
+}
+
+// The bean-hopper and grounds-bin switches share another analog pin:
+// 10 kΩ pull-up, beans-low switch to ground via 4.7 kΩ, bin-full switch via
+// 10 kΩ. Every combination gives a distinct voltage:
+//
+//	both closed  0.24 Vref
+//	beans low    0.32
+//	bin full     0.50
+//	neither      1.00
+const (
+	SupplyBeansOhms = 4700
+	SupplyBinOhms   = 10000
+)
+
+// DecodeSupplies classifies a 16-bit ADC reading of the supply switches.
+func DecodeSupplies(adc uint16) (beansLow, binFull bool) {
+	switch {
+	case adc < 18415: // < 0.28
+		return true, true
+	case adc < 26870: // < 0.41
+		return true, false
+	case adc < 49151: // < 0.75
+		return false, true
+	}
+	return false, false
 }
 
 // FlowMeter counts pulses from a hall-effect flow meter and reports the
@@ -120,13 +177,33 @@ func (f *FlowMeter) Sample(level bool) {
 // Total is the cumulative volume in deci-ml.
 func (f *FlowMeter) Total() uint32 { return f.total }
 
-// ShiftLEDs packs the panel LEDs into one byte for a 74HC595, bit 0 first.
-func ShiftLEDs(ready, busy, err, waterLow, beansLow, binFull, needCup bool) uint8 {
+// LED bit positions on the 74HC595.
+const (
+	LedReady = 1 << iota
+	LedBusy
+	LedError
+	LedWaterLow
+	LedBeansLow
+	LedBinFull
+	LedNeedCup
+	LedStandby
+)
+
+// ShiftLEDs packs the panel LEDs into one byte for the 74HC595.
+func ShiftLEDs(c *controller.Commands) uint8 {
 	var b uint8
-	for i, on := range [...]bool{ready, busy, err, waterLow, beansLow, binFull, needCup} {
+	set := func(on bool, bit uint8) {
 		if on {
-			b |= 1 << uint(i)
+			b |= bit
 		}
 	}
+	set(c.LedReady, LedReady)
+	set(c.LedBusy, LedBusy)
+	set(c.LedError, LedError)
+	set(c.LedWaterLow, LedWaterLow)
+	set(c.LedBeansLow, LedBeansLow)
+	set(c.LedBinFull, LedBinFull)
+	set(c.LedNeedCup, LedNeedCup)
+	set(c.LedStandby, LedStandby)
 	return b
 }

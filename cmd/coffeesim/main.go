@@ -16,20 +16,21 @@ import (
 )
 
 func main() {
-	drink := flag.String("drink", "doppio", "doppio or espresso")
+	drink := flag.String("drink", "doppio", "espresso, doppio, ristretto, lungo, americano or hotwater")
 	warm := flag.Bool("warm", false, "let the machine heat up before ordering")
 	verbose := flag.Bool("v", false, "print a status line every 5 s")
 	flag.Parse()
 
-	button := sim.ButtonDoppio
-	switch *drink {
-	case "doppio":
-	case "espresso":
-		button = sim.ButtonEspresso
-	default:
-		fmt.Fprintf(os.Stderr, "unknown drink %q\n", *drink)
+	name := *drink
+	if name == "hotwater" || name == "water" {
+		name = "hot water"
+	}
+	id, ok := controller.LookupRecipe(name)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "unknown drink %q; try espresso, doppio, ristretto, lungo, americano, hotwater\n", *drink)
 		os.Exit(2)
 	}
+	button := controller.RecipeButton(id)
 
 	h := sim.NewHarness()
 	if *warm {
@@ -74,13 +75,13 @@ func describe(h *sim.Harness) string {
 	switch h.C.Mode() {
 	case controller.ModeBrewing:
 		st := h.C.CurrentStep()
-		s := fmt.Sprintf("%s: %s", h.C.Recipe().Name, st.Op)
+		s := fmt.Sprintf("%s: %s", h.C.Recipe().Name(), st.Op)
 		switch st.Op {
 		case controller.OpHeat:
 			s += fmt.Sprintf(" to %.1f °C", float64(st.Arg)/10)
 		case controller.OpGrind:
 			s += fmt.Sprintf(" %.1f g", float64(st.Arg)/10)
-		case controller.OpExtract:
+		case controller.OpExtract, controller.OpHotWater:
 			s += fmt.Sprintf(" %.0f ml", float64(st.Arg)/10)
 		}
 		if h.Out.LedNeedCup {

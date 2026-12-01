@@ -77,17 +77,24 @@ type Machine struct {
 	SpilledGrounds float64 // g that missed the chamber
 	MaxBoilerTemp  float64
 
-	// Buttons, held for a short while by Press.
-	buttons     [3]float64 // remaining hold time in seconds
-	Time        float64    // s since start
+	// The button being held, and for how much longer (s).
+	button     controller.Button
+	buttonHold float64
+
+	Time        float64 // s since start
 	PumpSeconds float64
+
+	// Wall clock: WallStart is the minute of the week at Time == 0.
+	// NoRTC simulates a board without a working real-time clock.
+	WallStart uint16
+	NoRTC     bool
 }
 
-// Buttons.
+// Buttons, re-exported for convenience.
 const (
-	ButtonEspresso = iota
-	ButtonDoppio
-	ButtonCancel
+	ButtonEspresso = controller.BtnEspresso
+	ButtonDoppio   = controller.BtnDoppio
+	ButtonCancel   = controller.BtnCancel
 )
 
 // New returns a cold machine at room temperature with full supplies,
@@ -104,7 +111,26 @@ func New() *Machine {
 }
 
 // Press pushes a front-panel button for 100 ms.
-func (m *Machine) Press(button int) { m.buttons[button] = 0.1 }
+func (m *Machine) Press(b controller.Button) { m.button, m.buttonHold = b, 0.1 }
+
+// Held returns the button currently held down.
+func (m *Machine) Held() controller.Button {
+	if m.buttonHold > 0 {
+		return m.button
+	}
+	return controller.BtnNone
+}
+
+// Clock is the wall-clock minute of the week.
+func (m *Machine) Clock() uint16 {
+	return uint16((uint32(m.WallStart) + uint32(m.Time/60)) % controller.MinutesPerWeek)
+}
+
+// SetClock sets the wall clock so that it reads minute m now.
+func (m *Machine) SetClock(minute uint16) {
+	elapsed := uint32(m.Time/60) % controller.MinutesPerWeek
+	m.WallStart = uint16((uint32(minute) + controller.MinutesPerWeek - elapsed) % controller.MinutesPerWeek)
+}
 
 // PlaceCup puts a fresh, empty cup under the spout.
 func (m *Machine) PlaceCup() {
@@ -126,18 +152,15 @@ func (m *Machine) Sense(r *controller.Readings) {
 	r.GroundsBinFull = m.BinPucks >= BinCapacity
 	r.BrewerPos = int32(math.Round(m.BrewerPos))
 	r.FlowTotal = uint32(m.FlowMeterMl * 10)
-	r.ButtonEspresso = m.buttons[ButtonEspresso] > 0
-	r.ButtonDoppio = m.buttons[ButtonDoppio] > 0
-	r.ButtonCancel = m.buttons[ButtonCancel] > 0
+	r.Button = m.Held()
+	r.Clock, r.ClockOK = m.Clock(), !m.NoRTC
 }
 
 // Step advances the physics by dt seconds with the given actuator commands.
 func (m *Machine) Step(dt float64, c *controller.Commands) {
 	m.Time += dt
-	for i := range m.buttons {
-		if m.buttons[i] > 0 {
-			m.buttons[i] -= dt
-		}
+	if m.buttonHold > 0 {
+		m.buttonHold -= dt
 	}
 
 	// Boiler.

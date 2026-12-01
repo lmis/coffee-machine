@@ -11,8 +11,25 @@
 //	mass         deci-gram (90  = 9.0 g)
 //	volume       deci-ml   (300 = 30.0 ml)
 //	position     percent of brewer travel, 0..100
-//	time         milliseconds
+//	time         milliseconds; wall clock in minutes since Monday 00:00
 package controller
+
+// Button is a front-panel button. At most one is reported at a time.
+type Button uint8
+
+const (
+	BtnNone Button = iota
+	BtnCancel
+	BtnEspresso // BtnEspresso+id is the button for recipe id
+	BtnDoppio
+	BtnRistretto
+	BtnLungo
+	BtnAmericano
+	BtnHotWater
+)
+
+// RecipeButton returns the button that orders recipe id.
+func RecipeButton(id RecipeID) Button { return BtnEspresso + Button(id) }
 
 // Readings is everything the controller can sense. The hardware layer
 // (real pins or the simulator) fills it in before every Tick.
@@ -24,11 +41,10 @@ type Readings struct {
 	GroundsBinFull bool   // grounds bin switch
 	BrewerPos      int32  // brewer piston position, percent
 	FlowTotal      uint32 // cumulative water through the flow meter, deci-ml
+	Button         Button // button held down right now
 
-	// Front panel buttons (true while held down).
-	ButtonEspresso bool
-	ButtonDoppio   bool
-	ButtonCancel   bool
+	Clock   uint16 // wall clock, minutes since Monday 00:00
+	ClockOK bool   // false if there is no working real-time clock
 }
 
 // Commands is everything the controller can drive.
@@ -47,6 +63,7 @@ type Commands struct {
 	LedBeansLow bool
 	LedBinFull  bool
 	LedNeedCup  bool
+	LedStandby  bool
 }
 
 // Brewer piston positions (percent of travel).

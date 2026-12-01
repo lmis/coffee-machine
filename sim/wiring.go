@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"bytes"
 	"math"
 
 	"github.com/lmis/coffee-machine/board"
@@ -9,15 +10,17 @@ import (
 
 // Wiring presents the simulated machine as raw electrical signals, the
 // way an Arduino Uno would see them: 10-bit ADC readings scaled to 16 bits,
-// active-low switches, flow meter pulses. It lets the complete firmware
+// resistor ladders, active-low switches, flow meter pulses, a DS3231
+// real-time clock and a watchdog. It lets the complete firmware
 // (board.Firmware) run against the simulation.
 type Wiring struct {
 	M *Machine
 
-	outs        [board.OutMotorDown + 1]bool
-	LEDs        uint8
-	ShootThru   int // times both H-bridge inputs were high together
-	ButtonPress int // which sim button is held (-1 none), derived from M
+	outs      [board.NumOutputs]bool
+	LEDs      uint8
+	ShootThru int    // times both H-bridge inputs were high together
+	LastKick  uint32 // bench time of the last watchdog kick
+	now       *uint32
 }
 
 func adc10(v float64) uint16 {
@@ -30,7 +33,14 @@ func ntcFraction(c float64) float64 {
 	return r / (r + 4700)
 }
 
-func ladder(r float64) float64 { return r / (r + 10000) }
+func ladder(r float64) float64 {
+	if r < 0 {
+		return 1
+	}
+	return r / (r + 10000)
+}
+
+func parallel(a, b float64) float64 { return a * b / (a + b) }
 
 func (w *Wiring) Analog(ch board.Analog) uint16 {
 	m := w.M
@@ -43,13 +53,16 @@ func (w *Wiring) Analog(ch board.Analog) uint16 {
 	case board.AnalogBrewerPos:
 		return adc10(m.BrewerPos / 100)
 	case board.AnalogButtons:
+		return adc10(ladder(board.ButtonResistor(m.Held())))
+	case board.AnalogSupplies:
+		beans, full := m.Hopper < BeansLowAt, m.BinPucks >= BinCapacity
 		switch {
-		case m.buttons[ButtonEspresso] > 0:
-			return adc10(0)
-		case m.buttons[ButtonDoppio] > 0:
-			return adc10(ladder(2200))
-		case m.buttons[ButtonCancel] > 0:
-			return adc10(ladder(4700))
+		case beans && full:
+			return adc10(ladder(parallel(board.SupplyBeansOhms, board.SupplyBinOhms)))
+		case beans:
+			return adc10(ladder(board.SupplyBeansOhms))
+		case full:
+			return adc10(ladder(board.SupplyBinOhms))
 		}
 		return adc10(1)
 	}
@@ -66,10 +79,6 @@ func (w *Wiring) Read(p board.Input) bool {
 		return !m.CupPresent
 	case board.InWaterLow:
 		return !(m.Tank < TankLowAt)
-	case board.InBeansLow:
-		return !(m.Hopper < BeansLowAt)
-	case board.InBinFull:
-		return !(m.BinPucks >= BinCapacity)
 	}
 	return true
 }
@@ -83,7 +92,24 @@ func (w *Wiring) Write(p board.Output, high bool) {
 
 func (w *Wiring) ShiftOut(b uint8) { w.LEDs = b }
 
-// Commands reconstructs what the pins are driving.
+func (w *Wiring) Clock() (uint16, bool) {
+	if w.M.NoRTC {
+		return 0, false
+	}
+	return w.M.Clock(), true
+}
+
+func (w *Wiring) SetClock(m uint16) bool {
+	if w.M.NoRTC {
+		return false
+	}
+	w.M.SetClock(m)
+	return true
+}
+
+func (w *Wiring) Kick() { w.LastKick = *w.now }
+
+// Commands reconstructs what the output pins are driving.
 func (w *Wiring) Commands() controller.Commands {
 	c := controller.Commands{
 		Heater:    w.outs[board.OutHeater],
@@ -100,28 +126,97 @@ func (w *Wiring) Commands() controller.Commands {
 	return c
 }
 
-// Bench runs the real firmware against the simulated machine at 1 ms
-// resolution, like an Arduino sitting on a test bench.
-type Bench struct {
-	M   *Machine
-	W   *Wiring
-	FW  *board.Firmware
-	Now uint32
+// EEPROM simulates the ATmega328P's 1 KB EEPROM, counting writes.
+type EEPROM struct {
+	B      [1024]byte
+	Writes int
 }
 
-// NewBench builds a cold machine wired to fresh firmware.
+// NewEEPROM returns an erased EEPROM (all 0xff).
+func NewEEPROM() *EEPROM {
+	e := &EEPROM{}
+	for i := range e.B {
+		e.B[i] = 0xff
+	}
+	return e
+}
+
+func (e *EEPROM) Load(a uint16) byte     { return e.B[a] }
+func (e *EEPROM) Store(a uint16, b byte) { e.B[a] = b; e.Writes++ }
+
+// Bench runs the real firmware against the simulated machine at 1 ms
+// resolution, like an Arduino sitting on a test bench. Its EEPROM and
+// physical machine survive reboots; the firmware's RAM does not.
+type Bench struct {
+	M      *Machine
+	W      *Wiring
+	E      *EEPROM
+	FW     *board.Firmware
+	Serial bytes.Buffer // everything the firmware printed
+	Now    uint32       // ms since the bench started
+
+	// Hung simulates a crashed firmware (a panic on AVR disables interrupts
+	// and sleeps forever): Poll is no longer called, outputs stay frozen,
+	// and only the watchdog can recover.
+	Hung bool
+	// NoWatchdog removes the watchdog, to show what would happen without it.
+	NoWatchdog bool
+
+	Reboots int
+	bootAt  uint32
+}
+
+// NewBench builds a cold machine wired to freshly booted firmware.
 func NewBench() *Bench {
-	m := New()
-	w := &Wiring{M: m}
-	return &Bench{M: m, W: w, FW: board.NewFirmware(w)}
+	b := &Bench{M: New(), E: NewEEPROM()}
+	b.W = &Wiring{M: b.M, now: &b.Now}
+	b.boot(controller.BootPowerOn)
+	return b
+}
+
+func (b *Bench) boot(r controller.BootReason) {
+	b.Hung = false
+	b.bootAt = b.Now
+	b.W.LastKick = b.Now
+	b.FW = board.NewFirmware(b.W, b.E, &b.Serial, r)
+}
+
+// PowerCycle switches the machine off and on again. The boiler keeps its
+// heat; RAM is lost; EEPROM is kept.
+func (b *Bench) PowerCycle() {
+	b.Reboots++
+	b.boot(controller.BootPowerOn)
+}
+
+// Type sends a line to the serial console and returns what it printed.
+func (b *Bench) Type(line string) string {
+	start := b.Serial.Len()
+	for i := 0; i < len(line); i++ {
+		b.FW.Input(line[i])
+	}
+	b.FW.Input('\n')
+	return b.Serial.String()[start:]
 }
 
 // Step advances 1 ms.
 func (b *Bench) Step() {
-	b.FW.Poll(b.Now)
+	if !b.Hung {
+		b.FW.Poll(b.Now - b.bootAt)
+	}
+	if !b.NoWatchdog && b.Now-b.W.LastKick > board.WatchdogMs {
+		b.Reboots++
+		b.boot(controller.BootWatchdog)
+	}
 	cmd := b.W.Commands()
 	b.M.Step(0.001, &cmd)
 	b.Now++
+}
+
+// Run advances ms milliseconds.
+func (b *Bench) Run(ms uint32) {
+	for end := b.Now + ms; b.Now < end; {
+		b.Step()
+	}
 }
 
 // RunUntil steps until cond holds or maxMs passes.

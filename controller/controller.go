@@ -15,6 +15,7 @@ const (
 	FaultOverheat
 	FaultSensor
 	FaultCancelled
+	NumFaults
 )
 
 func (f Fault) String() string {
@@ -72,7 +73,8 @@ func (m Mode) String() string {
 	return "?"
 }
 
-// Config holds calibration and safety limits.
+// Config holds calibration and safety limits. These are fixed per
+// machine; user-adjustable settings live in Prefs.
 type Config struct {
 	GrindRate       int32  // deci-g per second the grinder delivers
 	HeatBand        int32  // deci-°C: heater switches on below setpoint-HeatBand
@@ -105,27 +107,47 @@ var DefaultConfig = Config{
 	HeatTimeoutMs:   300000,
 	CupTimeoutMs:    60000,
 	NoFlowMs:        4000,
-	ExtractMaxMs:    90000,
+	ExtractMaxMs:    150000,
 	SettleMs:        1000,
 	MinFlowProgress: 10,
+}
+
+// sanitize replaces values that would make the controller divide by zero
+// or never make progress.
+func (c *Config) sanitize() {
+	if c.GrindRate <= 0 {
+		c.GrindRate = DefaultConfig.GrindRate
+	}
+	if c.PosTolerance < 1 {
+		c.PosTolerance = 1
+	}
+	if c.MinFlowProgress == 0 {
+		c.MinFlowProgress = 1
+	}
 }
 
 // Controller is a tick-driven state machine. Call Tick as often as you
 // like (every 1-10 ms is good); it never blocks.
 type Controller struct {
-	cfg Config
+	cfg   Config
+	prefs Prefs
+	stats Stats
+	log   Log
 
 	mode     Mode
 	fault    Fault
 	setpoint int32
+	standby  bool
 
-	recipe *Recipe
-	step   int
-	phase  uint8
-	t0     uint32 // when the current phase started
-	tAux   uint32 // auxiliary timer (cup wait, flow progress)
-	flow0  uint32 // flow meter reading at start of extraction
-	flowCk uint32 // flow meter reading at last progress check
+	active    Recipe
+	brewing   bool // active holds the recipe being made
+	step      int
+	phase     uint8
+	t0        uint32 // when the current phase started
+	tAux      uint32 // auxiliary timer (cup wait, flow progress)
+	flow0     uint32 // flow meter reading at start of a pour
+	flowCk    uint32 // flow meter reading at last progress check
+	drinkFlow uint32 // flow meter reading when the drink started
 
 	loaded      bool // brewer chamber contains grounds
 	stepStarted bool
@@ -133,14 +155,30 @@ type Controller struct {
 	moveT0      uint32
 	moveDir     int8
 	moving      bool
-	prevBtn     uint8
+	prevBtn     Button
+	pending     Button // virtual button press from the console
+
+	lastActivity uint32
+	schedWas     bool
+
+	// Stats bookkeeping.
+	lastTick  uint32
+	ticked    bool
+	lastFlow  uint32
+	heaterMs  uint32
+	pumpMs    uint32
+	shotPump  uint32 // ms of pumping in the current shot
+	shotTemp  int32  // sum of boiler temperatures while pumping
+	shotTicks int32
 
 	drinksMade uint32
 }
 
-// New returns a controller with the boiler setpoint at brew temperature.
-func New(cfg Config) *Controller {
-	return &Controller{cfg: cfg, setpoint: BrewTemp}
+// New returns a controller with the given calibration and preferences.
+func New(cfg Config, p Prefs) *Controller {
+	cfg.sanitize()
+	p.Validate()
+	return &Controller{cfg: cfg, prefs: p, setpoint: p.BrewTemp}
 }
 
 // Mode reports the current mode.
@@ -149,15 +187,23 @@ func (c *Controller) Mode() Mode { return c.mode }
 // Fault reports the last fault (FaultNone after a successful drink).
 func (c *Controller) Fault() Fault { return c.fault }
 
+// Standby reports whether the machine is in standby (heater off).
+func (c *Controller) Standby() bool { return c.standby }
+
 // Recipe reports the recipe being made, or nil.
-func (c *Controller) Recipe() *Recipe { return c.recipe }
+func (c *Controller) Recipe() *Recipe {
+	if !c.brewing {
+		return nil
+	}
+	return &c.active
+}
 
 // CurrentStep reports the step being executed.
 func (c *Controller) CurrentStep() Step {
-	if c.recipe == nil || c.step >= MaxSteps {
+	if !c.brewing || c.step >= MaxSteps {
 		return Step{}
 	}
-	return c.recipe.Steps[c.step]
+	return c.active.Steps[c.step]
 }
 
 // StepIndex reports the index of the step being executed.
@@ -169,29 +215,97 @@ func (c *Controller) Setpoint() int32 { return c.setpoint }
 // DrinksMade counts drinks completed since power-up.
 func (c *Controller) DrinksMade() uint32 { return c.drinksMade }
 
-// Order starts a recipe, as if its button had been pressed. It returns
-// false (and sets Fault) if the machine cannot make it right now.
-func (c *Controller) Order(r *Recipe, in *Readings) bool {
-	if c.mode != ModeIdle {
+// Prefs returns the current preferences.
+func (c *Controller) Prefs() Prefs { return c.prefs }
+
+// SetPrefs validates and applies new preferences. It reports whether any
+// value had to be clamped.
+func (c *Controller) SetPrefs(now uint32, p Prefs) (clamped bool) {
+	clamped = p.Validate()
+	if p != c.prefs {
+		c.prefs = p
+		if !c.brewing {
+			c.setpoint = p.BrewTemp
+		}
+		c.event(now, EvPrefs, 0, 0)
+	}
+	return clamped
+}
+
+// Stats returns the lifetime counters.
+func (c *Controller) Stats() *Stats { return &c.stats }
+
+// SetStats restores counters loaded from storage.
+func (c *Controller) SetStats(s Stats) { c.stats = s }
+
+// Log returns the event log.
+func (c *Controller) Log() *Log { return &c.log }
+
+// Boot records why the controller started. Call it once, before the
+// first Tick.
+func (c *Controller) Boot(reason BootReason) {
+	inc16(&c.stats.Boots)
+	if reason == BootWatchdog {
+		inc16(&c.stats.WatchdogResets)
+	}
+	c.event(0, EvBoot, uint8(reason), 0)
+}
+
+// Press acts as if a front-panel button had been pressed; the console
+// uses it. It takes effect on the next Tick.
+func (c *Controller) Press(b Button) { c.pending = b }
+
+// SetStandby puts the machine into or out of standby, as the console asks.
+func (c *Controller) SetStandby(now uint32, on bool) {
+	if on {
+		c.toStandby(now, ReasonConsole)
+	} else {
+		c.wake(now, ReasonConsole)
+	}
+}
+
+func (c *Controller) event(now uint32, code EventCode, a uint8, b int16) {
+	c.log.Add(Event{T: now, Code: code, A: a, B: b})
+}
+
+func (c *Controller) countFault(f Fault) {
+	if f < NumFaults {
+		inc16(&c.stats.Faults[f])
+	}
+}
+
+// Order starts a recipe. It returns false (and sets Fault) if the machine
+// cannot make it right now.
+func (c *Controller) Order(now uint32, id RecipeID, in *Readings) bool {
+	if c.mode != ModeIdle || id >= NumRecipes {
 		return false
 	}
+	c.wake(now, ReasonButton)
+	grinds := Recipes[id].Pucks > 0
+	f := FaultNone
 	switch {
 	case in.WaterLow:
-		c.fault = FaultNoWater
-	case in.BeansLow:
-		c.fault = FaultNoBeans
-	case in.GroundsBinFull:
-		c.fault = FaultBinFull
-	default:
-		c.fault = FaultNone
-		c.recipe = r
-		c.step = 0
-		c.mode = ModeBrewing
-		c.enterPhase(0, 0)
-		c.stepStarted = false
-		return true
+		f = FaultNoWater
+	case grinds && in.BeansLow:
+		f = FaultNoBeans
+	case grinds && in.GroundsBinFull:
+		f = FaultBinFull
 	}
-	return false
+	if f != FaultNone {
+		c.fault = f
+		c.countFault(f)
+		c.event(now, EvRefused, uint8(f), int16(id))
+		return false
+	}
+	c.fault = FaultNone
+	Build(id, &c.prefs, &c.active)
+	c.brewing = true
+	c.step = 0
+	c.mode = ModeBrewing
+	c.stepStarted = false
+	c.drinkFlow = in.FlowTotal
+	c.event(now, EvOrder, uint8(id), 0)
+	return true
 }
 
 // Tick advances the state machine. now is a free-running millisecond
@@ -201,16 +315,18 @@ func (c *Controller) Tick(now uint32, in *Readings, out *Commands) {
 
 	// --- Safety first: these checks run no matter what. ---
 	if in.BoilerTemp > c.cfg.MaxTemp {
-		c.halt(FaultOverheat)
+		c.halt(now, FaultOverheat)
 	} else if in.BoilerTemp < c.cfg.MinValidTemp {
-		c.halt(FaultSensor)
+		c.halt(now, FaultSensor)
 	}
 	if c.mode == ModeHalted {
 		out.LedError = true
+		c.account(now, in, out)
 		return
 	}
 
 	c.buttons(now, in)
+	c.power(now, in)
 
 	switch c.mode {
 	case ModeBrewing:
@@ -218,12 +334,17 @@ func (c *Controller) Tick(now uint32, in *Readings, out *Commands) {
 	case ModeCleanup:
 		c.cleanup(now, in, out)
 	}
+	if c.mode != ModeIdle {
+		c.lastActivity = now
+	}
 
-	// Boiler thermostat (bang-bang with hysteresis) runs in every mode.
-	if in.BoilerTemp < c.setpoint-c.cfg.HeatBand {
-		out.Heater = true
-	} else if in.BoilerTemp < c.setpoint && c.heaterWasOn {
-		out.Heater = true
+	// Boiler thermostat (bang-bang with hysteresis); off in standby.
+	if !c.standby {
+		if in.BoilerTemp < c.setpoint-c.cfg.HeatBand {
+			out.Heater = true
+		} else if in.BoilerTemp < c.setpoint && c.heaterWasOn {
+			out.Heater = true
+		}
 	}
 	c.heaterWasOn = out.Heater
 
@@ -240,51 +361,120 @@ func (c *Controller) Tick(now uint32, in *Readings, out *Commands) {
 
 	// Panel.
 	hot := in.BoilerTemp >= c.setpoint-c.cfg.ReadyBand
-	out.LedReady = c.mode == ModeIdle && hot && !in.WaterLow && !in.BeansLow && !in.GroundsBinFull
+	out.LedReady = c.mode == ModeIdle && !c.standby && hot && !in.WaterLow && !in.BeansLow && !in.GroundsBinFull
 	out.LedBusy = c.mode == ModeBrewing || c.mode == ModeCleanup
-	out.LedError = c.fault != FaultNone
+	out.LedError = c.fault != FaultNone && c.fault != FaultCancelled
 	out.LedWaterLow = in.WaterLow
 	out.LedBeansLow = in.BeansLow
 	out.LedBinFull = in.GroundsBinFull
-	if c.mode == ModeBrewing && !in.CupPresent {
-		out.LedNeedCup = true
+	out.LedNeedCup = c.mode == ModeBrewing && !in.CupPresent
+	out.LedStandby = c.standby
+
+	c.account(now, in, out)
+}
+
+// account updates the running-time and water statistics.
+func (c *Controller) account(now uint32, in *Readings, out *Commands) {
+	if c.ticked {
+		dt := now - c.lastTick
+		if out.Heater {
+			c.heaterMs += dt
+		}
+		if out.Pump {
+			c.pumpMs += dt
+		}
+		add32(&c.stats.WaterDeciMl, in.FlowTotal-c.lastFlow)
 	}
+	for c.heaterMs >= 1000 {
+		c.heaterMs -= 1000
+		add32(&c.stats.HeaterSec, 1)
+	}
+	for c.pumpMs >= 1000 {
+		c.pumpMs -= 1000
+		add32(&c.stats.PumpSec, 1)
+	}
+	c.lastTick, c.lastFlow, c.ticked = now, in.FlowTotal, true
 }
 
 func (c *Controller) buttons(now uint32, in *Readings) {
-	var b uint8
-	if in.ButtonEspresso {
-		b |= 1
+	b := in.Button
+	pressed := BtnNone
+	if b != c.prevBtn {
+		pressed = b
 	}
-	if in.ButtonDoppio {
-		b |= 2
-	}
-	if in.ButtonCancel {
-		b |= 4
-	}
-	pressed := b &^ c.prevBtn
 	c.prevBtn = b
+	if c.pending != BtnNone {
+		pressed, c.pending = c.pending, BtnNone
+	}
+	if pressed == BtnNone {
+		return
+	}
+	c.lastActivity = now
 	switch {
-	case pressed&4 != 0:
-		if c.mode == ModeBrewing {
+	case pressed == BtnCancel:
+		switch {
+		case c.mode == ModeBrewing:
 			c.abort(now, FaultCancelled)
+		case c.mode == ModeIdle && c.standby:
+			c.wake(now, ReasonButton)
+		case c.mode == ModeIdle:
+			c.toStandby(now, ReasonButton)
 		}
-	case pressed&2 != 0:
-		c.Order(&Doppio, in)
-	case pressed&1 != 0:
-		c.Order(&Espresso, in)
+	case pressed >= BtnEspresso && pressed < BtnEspresso+Button(NumRecipes):
+		c.Order(now, RecipeID(pressed-BtnEspresso), in)
 	}
 }
 
-func (c *Controller) halt(f Fault) {
+// power handles the warm-up schedule and the idle timeout.
+func (c *Controller) power(now uint32, in *Readings) {
+	want := in.ClockOK && c.prefs.WantHot(in.Clock)
+	if want && !c.schedWas {
+		c.wake(now, ReasonSchedule)
+	}
+	c.schedWas = want
+	if want {
+		c.lastActivity = now
+	}
+	idle := c.prefs.IdleOffMin
+	if !c.standby && c.mode == ModeIdle && idle > 0 && now-c.lastActivity > uint32(idle)*60000 {
+		c.toStandby(now, ReasonIdle)
+	}
+}
+
+func (c *Controller) toStandby(now uint32, r Reason) {
+	if c.standby || c.mode != ModeIdle {
+		return
+	}
+	c.standby = true
+	c.event(now, EvStandby, uint8(r), 0)
+}
+
+func (c *Controller) wake(now uint32, r Reason) {
+	c.lastActivity = now
+	if !c.standby {
+		return
+	}
+	c.standby = false
+	c.event(now, EvWake, uint8(r), 0)
+}
+
+func (c *Controller) halt(now uint32, f Fault) {
+	if c.mode == ModeHalted {
+		return
+	}
 	c.mode = ModeHalted
 	c.fault = f
-	c.recipe = nil
+	c.brewing = false
+	c.countFault(f)
+	c.event(now, EvHalt, uint8(f), 0)
 }
 
 func (c *Controller) abort(now uint32, f Fault) {
 	c.fault = f
+	c.countFault(f)
+	c.event(now, EvAbort, uint8(f), 0)
 	c.mode = ModeCleanup
+	c.brewing = false
 	c.enterPhase(now, 0)
 	c.moving = false
 }
@@ -328,7 +518,7 @@ func (c *Controller) moveTo(now uint32, target int32, in *Readings, out *Command
 	if now-c.moveT0 > c.cfg.MoveTimeoutMs {
 		c.moving = false
 		if c.mode == ModeCleanup {
-			c.halt(FaultBrewerStuck)
+			c.halt(now, FaultBrewerStuck)
 		} else {
 			c.abort(now, FaultBrewerStuck)
 		}
@@ -338,17 +528,84 @@ func (c *Controller) moveTo(now uint32, target int32, in *Readings, out *Command
 	return false
 }
 
+// pour runs the pump until arg deci-ml have flowed, with all the checks
+// for flow, temperature and the cup. It returns true when done.
+func (c *Controller) pour(now uint32, arg int32, in *Readings, out *Commands) bool {
+	switch c.phase {
+	case 0: // wait for a cup
+		if in.CupPresent {
+			c.flow0 = in.FlowTotal
+			c.flowCk = in.FlowTotal
+			c.tAux = now
+			c.shotPump, c.shotTemp, c.shotTicks = 0, 0, 0
+			c.enterPhase(now, 1)
+		} else if now-c.t0 > c.cfg.CupTimeoutMs {
+			c.abort(now, FaultNoCup)
+		}
+		return false
+	case 1:
+		if in.FlowTotal-c.flow0 >= uint32(arg) {
+			c.enterPhase(now, 2)
+			return false
+		}
+		if now-c.t0 > c.cfg.ExtractMaxMs {
+			c.abort(now, FaultNoFlow)
+			return false
+		}
+		// Cup pulled away mid-pour: pause and wait for it to return.
+		if !in.CupPresent {
+			c.tAux = now
+			c.flowCk = in.FlowTotal
+			return false
+		}
+		// Let the boiler catch up if cold water dragged it down.
+		if in.BoilerTemp < c.setpoint-c.cfg.ExtractMinTemp {
+			c.tAux = now
+			c.flowCk = in.FlowTotal
+			return false
+		}
+		if in.FlowTotal-c.flowCk >= c.cfg.MinFlowProgress {
+			c.flowCk = in.FlowTotal
+			c.tAux = now
+		} else if now-c.tAux > c.cfg.NoFlowMs {
+			if in.WaterLow {
+				c.abort(now, FaultNoWater)
+			} else {
+				c.abort(now, FaultNoFlow)
+			}
+			return false
+		}
+		out.Pump = true
+		out.BrewValve = true
+		c.shotPump += now - c.lastTick
+		c.shotTemp += in.BoilerTemp
+		c.shotTicks++
+		return false
+	case 2: // let it drip
+		return now-c.t0 >= c.cfg.SettleMs
+	}
+	return false
+}
+
 func (c *Controller) brew(now uint32, in *Readings, out *Commands) {
-	if c.step >= MaxSteps || c.recipe.Steps[c.step].Op == OpEnd {
+	if c.step >= MaxSteps || c.active.Steps[c.step].Op == OpEnd {
+		id := c.active.ID
 		c.mode = ModeIdle
-		c.recipe = nil
+		c.brewing = false
 		c.drinksMade++
+		inc16(&c.stats.Drinks[id])
+		poured := in.FlowTotal - c.drinkFlow
+		if poured > 32767 {
+			poured = 32767
+		}
+		c.event(now, EvDone, uint8(id), int16(poured))
 		return
 	}
-	st := c.recipe.Steps[c.step]
+	st := c.active.Steps[c.step]
 	if !c.stepStarted {
 		c.stepStarted = true
 		c.enterPhase(now, 0)
+		c.event(now, EvStep, uint8(st.Op), int16(st.Arg))
 	}
 	elapsed := now - c.t0
 
@@ -375,6 +632,7 @@ func (c *Controller) brew(now uint32, in *Readings, out *Commands) {
 			}
 			grindMs := uint32(st.Arg) * 1000 / uint32(c.cfg.GrindRate)
 			if elapsed >= grindMs {
+				add32(&c.stats.GroundDeciG, uint32(st.Arg))
 				c.nextStep(now)
 				return
 			}
@@ -398,57 +656,37 @@ func (c *Controller) brew(now uint32, in *Readings, out *Commands) {
 		}
 
 	case OpExtract:
-		switch c.phase {
-		case 0: // wait for a cup
-			if in.CupPresent {
-				c.flow0 = in.FlowTotal
-				c.flowCk = in.FlowTotal
-				c.tAux = now
-				c.enterPhase(now, 1)
-			} else if elapsed > c.cfg.CupTimeoutMs {
-				c.abort(now, FaultNoCup)
+		if c.pour(now, st.Arg, in, out) {
+			ds := c.shotPump / 100
+			if ds > 0xffff {
+				ds = 0xffff
 			}
-		case 1: // pump
-			poured := in.FlowTotal - c.flow0
-			if poured >= uint32(st.Arg) {
-				c.enterPhase(now, 2)
-				return
+			var avg int32
+			if c.shotTicks > 0 {
+				avg = c.shotTemp / c.shotTicks
 			}
-			if elapsed > c.cfg.ExtractMaxMs {
-				c.abort(now, FaultNoFlow)
-				return
+			c.stats.addShot(uint16(ds), avg)
+			c.event(now, EvShot, uint8(c.active.ID), int16(ds))
+			c.nextStep(now)
+		}
+
+	case OpHotWater:
+		// Phases 0-2 pour (after sealing the empty chamber), 10 seals,
+		// 11 returns the brewer under the chute.
+		switch {
+		case c.phase == 0 && !c.moving && abs(in.BrewerPos-PosClose) > c.cfg.PosTolerance:
+			c.phase = 10
+		case c.phase == 10:
+			if c.moveTo(now, PosClose, in, out) {
+				c.enterPhase(now, 0)
 			}
-			// Cup pulled away mid-shot: pause and wait for it to return.
-			if !in.CupPresent {
-				c.tAux = now
-				c.flowCk = in.FlowTotal
-				if now-c.t0 > c.cfg.ExtractMaxMs {
-					c.abort(now, FaultNoCup)
-				}
-				return
-			}
-			// Let the boiler catch up if cold water dragged it down.
-			if in.BoilerTemp < c.setpoint-c.cfg.ExtractMinTemp {
-				c.tAux = now
-				c.flowCk = in.FlowTotal
-				return
-			}
-			if in.FlowTotal-c.flowCk >= c.cfg.MinFlowProgress {
-				c.flowCk = in.FlowTotal
-				c.tAux = now
-			} else if now-c.tAux > c.cfg.NoFlowMs {
-				if in.WaterLow {
-					c.abort(now, FaultNoWater)
-				} else {
-					c.abort(now, FaultNoFlow)
-				}
-				return
-			}
-			out.Pump = true
-			out.BrewValve = true
-		case 2: // let it drip
-			if elapsed >= c.cfg.SettleMs {
+		case c.phase == 11:
+			if c.moveTo(now, PosReceive, in, out) {
 				c.nextStep(now)
+			}
+		default:
+			if c.pour(now, st.Arg, in, out) {
+				c.enterPhase(now, 11)
 			}
 		}
 
@@ -456,6 +694,9 @@ func (c *Controller) brew(now uint32, in *Readings, out *Commands) {
 		switch c.phase {
 		case 0:
 			if c.moveTo(now, PosRelease, in, out) {
+				if c.loaded {
+					add32(&c.stats.Pucks, 1)
+				}
 				c.loaded = false
 				c.enterPhase(now, 1)
 			}
@@ -472,7 +713,6 @@ func (c *Controller) brew(now uint32, in *Readings, out *Commands) {
 
 // cleanup leaves the brewer empty and parked under the chute.
 func (c *Controller) cleanup(now uint32, in *Readings, out *Commands) {
-	c.recipe = nil
 	switch c.phase {
 	case 0:
 		if !c.loaded {
@@ -480,12 +720,15 @@ func (c *Controller) cleanup(now uint32, in *Readings, out *Commands) {
 			return
 		}
 		if c.moveTo(now, PosRelease, in, out) {
+			add32(&c.stats.Pucks, 1)
 			c.loaded = false
 			c.enterPhase(now, 1)
 		}
 	case 1:
 		if c.moveTo(now, PosReceive, in, out) {
 			c.mode = ModeIdle
+			c.setpoint = c.prefs.BrewTemp
+			c.event(now, EvCleaned, 0, 0)
 		}
 	}
 }

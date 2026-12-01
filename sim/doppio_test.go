@@ -8,7 +8,7 @@ import (
 )
 
 // order presses a button and waits for the controller to start brewing.
-func order(t *testing.T, h *Harness, button int) {
+func order(t *testing.T, h *Harness, button controller.Button) {
 	t.Helper()
 	h.M.Press(button)
 	if !h.RunUntil(500, Busy) {
@@ -17,7 +17,7 @@ func order(t *testing.T, h *Harness, button int) {
 }
 
 // brew orders a drink and waits for the machine to finish.
-func brew(t *testing.T, h *Harness, button int) {
+func brew(t *testing.T, h *Harness, button controller.Button) {
 	t.Helper()
 	order(t, h, button)
 	if !h.RunUntil(10*60*1000, Idle) {

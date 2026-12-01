@@ -9,6 +9,20 @@ type Pins interface {
 	Read(p Input) bool       // raw pin level
 	Write(p Output, high bool)
 	ShiftOut(b uint8) // panel LEDs via 74HC595
+
+	// Clock reads the real-time clock as minutes since Monday 00:00. ok is
+	// false if there is no working clock.
+	Clock() (minuteOfWeek uint16, ok bool)
+	SetClock(minuteOfWeek uint16) bool
+
+	// Kick resets the hardware watchdog timer. If it is not called for
+	// WatchdogMs the chip reboots.
+	Kick()
+}
+
+// Writer receives console output (the serial port).
+type Writer interface {
+	WriteByte(c byte) error
 }
 
 // Analog channels.
@@ -18,18 +32,17 @@ const (
 	AnalogBoilerTemp Analog = iota // NTC divider
 	AnalogBrewerPos                // potentiometer on the brewer
 	AnalogButtons                  // resistor ladder
+	AnalogSupplies                 // bean-hopper and grounds-bin switches
 )
 
-// Digital inputs. All switches use pull-ups and close to ground, so a
-// closed switch reads low.
+// Digital inputs. Switches use pull-ups and close to ground, so a closed
+// switch reads low.
 type Input uint8
 
 const (
 	InFlowMeter Input = iota // hall sensor pulses
 	InCup                    // IR sensor, low = cup present
 	InWaterLow               // float switch, low = tank low
-	InBeansLow               // hopper switch, low = beans low
-	InBinFull                // microswitch, low = bin full
 )
 
 // Digital outputs, high = on.
@@ -42,14 +55,17 @@ const (
 	OutValve
 	OutMotorUp
 	OutMotorDown
+	NumOutputs
 )
 
-// FlowPulsesPerLitre is the calibration of the flow meter.
-const FlowPulsesPerLitre = 5880
-
-// TickMs is the controller period. Inputs that need faster sampling (the
-// flow meter) are sampled on every Poll.
-const TickMs = 10
+// Timing.
+const (
+	FlowPulsesPerLitre = 5880
+	TickMs             = 10      // controller period
+	WatchdogMs         = 500     // hardware watchdog timeout
+	ClockEveryMs       = 1000    // how often to read the real-time clock
+	StatsEveryMs       = 3600000 // save running-time stats at least hourly
+)
 
 // Firmware is the complete main loop of the machine.
 type Firmware struct {
@@ -58,33 +74,55 @@ type Firmware struct {
 	In   controller.Readings
 	Out  controller.Commands
 
-	flow   FlowMeter
-	last   uint32
-	leds   uint8
-	booted bool
+	store   EEPROM
+	stats   *StatsStore
+	faults  *FaultLog
+	console Console
+
+	flow      FlowMeter
+	last      uint32
+	lastClock uint32
+	lastSave  uint32
+	leds      uint8
+	booted    bool
+	logSeq    uint32
 }
 
-// NewFirmware returns firmware with the default calibration.
-func NewFirmware(p Pins) *Firmware {
-	f := &Firmware{
-		Pins: p,
-		Ctrl: controller.New(controller.DefaultConfig),
-		flow: FlowMeter{PulsesPerLitre: FlowPulsesPerLitre},
-	}
+// NewFirmware boots the firmware: every output off, settings and counters
+// loaded from EEPROM, boot reason recorded.
+func NewFirmware(p Pins, e EEPROM, out Writer, reason controller.BootReason) *Firmware {
+	f := &Firmware{Pins: p, store: e, flow: FlowMeter{PulsesPerLitre: FlowPulsesPerLitre}}
 	f.allOff()
+	prefs, _ := LoadPrefs(e)
+	f.Ctrl = controller.New(controller.DefaultConfig, prefs)
+	var s controller.Stats
+	f.stats, s = LoadStats(e)
+	f.Ctrl.SetStats(s)
+	f.faults = OpenFaultLog(e)
+	f.console = Console{fw: f, out: out, Stream: true}
+	f.Ctrl.Boot(reason)
+	f.In.Clock, f.In.ClockOK = p.Clock()
 	return f
 }
 
 func (f *Firmware) allOff() {
-	for o := OutHeater; o <= OutMotorDown; o++ {
+	for o := OutHeater; o < NumOutputs; o++ {
 		f.Pins.Write(o, false)
 	}
+	f.Pins.ShiftOut(0)
 }
+
+// Input feeds one byte received on the serial port to the console.
+func (f *Firmware) Input(b byte) { f.console.Input(b) }
+
+// FaultLog gives access to the persisted fault log.
+func (f *Firmware) FaultLog() *FaultLog { return f.faults }
 
 // Poll must be called as often as possible (at least every millisecond)
 // with a free-running millisecond clock. It reports whether the
 // controller ticked.
 func (f *Firmware) Poll(now uint32) bool {
+	f.Pins.Kick()
 	f.flow.Sample(f.Pins.Read(InFlowMeter))
 	if f.booted && now-f.last < TickMs {
 		return false
@@ -94,17 +132,17 @@ func (f *Firmware) Poll(now uint32) bool {
 
 	p := f.Pins
 	in := &f.In
+	if now-f.lastClock >= ClockEveryMs {
+		f.lastClock = now
+		in.Clock, in.ClockOK = p.Clock()
+	}
 	in.BoilerTemp = ThermistorDeciC(p.Analog(AnalogBoilerTemp))
 	in.BrewerPos = PotPercent(p.Analog(AnalogBrewerPos))
 	in.FlowTotal = f.flow.Total()
 	in.CupPresent = !p.Read(InCup)
 	in.WaterLow = !p.Read(InWaterLow)
-	in.BeansLow = !p.Read(InBeansLow)
-	in.GroundsBinFull = !p.Read(InBinFull)
-	b := DecodeButtons(p.Analog(AnalogButtons))
-	in.ButtonEspresso = b == ButtonEspresso
-	in.ButtonDoppio = b == ButtonDoppio
-	in.ButtonCancel = b == ButtonCancel
+	in.BeansLow, in.GroundsBinFull = DecodeSupplies(p.Analog(AnalogSupplies))
+	in.Button = DecodeButtons(p.Analog(AnalogButtons))
 
 	f.Ctrl.Tick(now, in, &f.Out)
 
@@ -119,10 +157,52 @@ func (f *Firmware) Poll(now uint32) bool {
 	p.Write(OutMotorUp, o.BrewerMotor > 0)
 	p.Write(OutMotorDown, o.BrewerMotor < 0)
 
-	leds := ShiftLEDs(o.LedReady, o.LedBusy, o.LedError, o.LedWaterLow, o.LedBeansLow, o.LedBinFull, o.LedNeedCup)
-	if leds != f.leds {
+	if leds := ShiftLEDs(o); leds != f.leds {
 		f.leds = leds
 		p.ShiftOut(leds)
 	}
+
+	f.events(now)
 	return true
+}
+
+// events streams new log events to the console and persists the ones that
+// matter: boots, aborts and halts go to the EEPROM fault log, and the
+// counters are saved whenever a drink ends or something goes wrong.
+func (f *Firmware) events(now uint32) {
+	l := f.Ctrl.Log()
+	if f.logSeq < l.Oldest() {
+		f.logSeq = l.Oldest() // fell behind; skip what was overwritten
+	}
+	save := false
+	for ; f.logSeq < l.Next(); f.logSeq++ {
+		e, _ := l.At(f.logSeq)
+		if f.console.Stream {
+			f.console.event(&e)
+		}
+		switch e.Code {
+		case controller.EvBoot, controller.EvHalt:
+			f.persistFault(&e)
+			save = true
+		case controller.EvAbort:
+			if controller.Fault(e.A) != controller.FaultCancelled {
+				f.persistFault(&e)
+			}
+			save = true
+		case controller.EvDone, controller.EvCleaned:
+			save = true
+		}
+	}
+	if save || now-f.lastSave >= StatsEveryMs {
+		f.lastSave = now
+		f.stats.Save(f.Ctrl.Stats())
+	}
+}
+
+func (f *Firmware) persistFault(e *controller.Event) {
+	clock := uint16(0xffff)
+	if f.In.ClockOK {
+		clock = f.In.Clock
+	}
+	f.faults.Append(f.Ctrl.Stats().Boots, clock, e.Code, e.A)
 }

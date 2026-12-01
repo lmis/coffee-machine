@@ -4,62 +4,14 @@ package controller
 type Op uint8
 
 const (
-	OpEnd     Op = iota
-	OpHeat       // wait for the boiler to reach Arg deci-°C (also sets the setpoint)
-	OpGrind      // grind Arg deci-grams into the brewer
-	OpTamp       // press the grounds and seal the chamber
-	OpExtract    // push Arg deci-ml of water through the puck into the cup
-	OpEject      // drop the spent puck into the bin and return to receive
+	OpEnd      Op = iota
+	OpHeat        // wait for the boiler to reach Arg deci-°C
+	OpGrind       // grind Arg deci-grams into the brewer
+	OpTamp        // press the grounds and seal the chamber
+	OpExtract     // push Arg deci-ml of water through the puck into the cup
+	OpEject       // drop the spent puck into the bin and return to receive
+	OpHotWater    // seal the empty chamber and pour Arg deci-ml of hot water
 )
-
-// Step is one recipe instruction with its argument.
-type Step struct {
-	Op  Op
-	Arg int32
-}
-
-// MaxSteps bounds a recipe so it fits in a fixed-size array.
-const MaxSteps = 12
-
-// Recipe is a fixed-size, allocation-free list of steps terminated by OpEnd.
-type Recipe struct {
-	Name  string
-	Steps [MaxSteps]Step
-}
-
-// BrewTemp is the target water temperature for espresso.
-const BrewTemp int32 = 920 // 92.0 °C
-
-// Espresso: one 9 g puck, 30 ml.
-var Espresso = Recipe{
-	Name: "espresso",
-	Steps: [MaxSteps]Step{
-		{OpHeat, BrewTemp},
-		{OpGrind, 90},
-		{OpTamp, 0},
-		{OpExtract, 300},
-		{OpEject, 0},
-	},
-}
-
-// Doppio: a double shot, 18 g of coffee for 60 ml. The brewing chamber
-// holds one 9 g puck, so it is made as two back-to-back pucks into the
-// same cup.
-var Doppio = Recipe{
-	Name: "doppio",
-	Steps: [MaxSteps]Step{
-		{OpHeat, BrewTemp},
-		{OpGrind, 90},
-		{OpTamp, 0},
-		{OpExtract, 300},
-		{OpEject, 0},
-		{OpHeat, BrewTemp},
-		{OpGrind, 90},
-		{OpTamp, 0},
-		{OpExtract, 300},
-		{OpEject, 0},
-	},
-}
 
 func (o Op) String() string {
 	switch o {
@@ -75,6 +27,101 @@ func (o Op) String() string {
 		return "extract"
 	case OpEject:
 		return "eject"
+	case OpHotWater:
+		return "hot water"
 	}
 	return "?"
+}
+
+// Step is one recipe instruction with its argument.
+type Step struct {
+	Op  Op
+	Arg int32
+}
+
+// MaxSteps bounds a recipe so it fits in a fixed-size array.
+const MaxSteps = 14
+
+// Recipe is a fixed-size, allocation-free list of steps terminated by OpEnd.
+type Recipe struct {
+	ID    RecipeID
+	Steps [MaxSteps]Step
+}
+
+// Name is the recipe's name.
+func (r *Recipe) Name() string { return r.ID.String() }
+
+// RecipeID names one of the drinks the machine knows.
+type RecipeID uint8
+
+const (
+	Espresso RecipeID = iota
+	Doppio
+	Ristretto
+	Lungo
+	Americano
+	HotWater
+	NumRecipes
+)
+
+// RecipeDef describes a drink compactly; Build turns it into steps using
+// the user's preferences. Only the compact form is kept in RAM.
+type RecipeDef struct {
+	Name  string
+	Pucks uint8 // number of 1-puck brew cycles, each into the same cup
+	Shot  int32 // deci-ml per puck at 100 % shot size
+	Water int32 // deci-ml of hot water added afterwards
+}
+
+// Recipes is the drink menu. The chamber holds one puck, so double drinks
+// are brewed as two pucks into the same cup.
+var Recipes = [NumRecipes]RecipeDef{
+	Espresso:  {"espresso", 1, 300, 0},
+	Doppio:    {"doppio", 2, 300, 0},
+	Ristretto: {"ristretto", 1, 180, 0},
+	Lungo:     {"lungo", 1, 800, 0},
+	Americano: {"americano", 2, 300, 1200},
+	HotWater:  {"hot water", 0, 0, 2000},
+}
+
+func (id RecipeID) String() string {
+	if id < NumRecipes {
+		return Recipes[id].Name
+	}
+	return "?"
+}
+
+// LookupRecipe finds a recipe by name.
+func LookupRecipe(name string) (RecipeID, bool) {
+	for i := RecipeID(0); i < NumRecipes; i++ {
+		if Recipes[i].Name == name {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// Build writes the steps for drink id, made to preferences p, into r.
+func Build(id RecipeID, p *Prefs, r *Recipe) {
+	*r = Recipe{ID: id}
+	def := &Recipes[id]
+	n := 0
+	add := func(op Op, arg int32) {
+		if n < MaxSteps-1 { // always leave room for OpEnd
+			r.Steps[n] = Step{op, arg}
+			n++
+		}
+	}
+	shot := def.Shot * p.ShotScale / 100
+	for i := uint8(0); i < def.Pucks; i++ {
+		add(OpHeat, p.BrewTemp)
+		add(OpGrind, p.Dose)
+		add(OpTamp, 0)
+		add(OpExtract, shot)
+		add(OpEject, 0)
+	}
+	if def.Water > 0 {
+		add(OpHeat, p.BrewTemp)
+		add(OpHotWater, def.Water)
+	}
 }
