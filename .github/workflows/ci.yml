@@ -15,6 +15,7 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go run ./cmd/coffeesim
+      - run: GOOS=js GOARCH=wasm go vet ./cmd/websim && web/build.sh
 
   arduino:
     runs-on: ubuntu-latest

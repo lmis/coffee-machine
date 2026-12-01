@@ -25,6 +25,19 @@ Water:    91.0–92.8 °C, avg 91.8 °C
 Spilled:  0.0 ml water, 0.0 g grounds
 ```
 
+## Visual simulator
+
+`web/` is a browser test bench: an animated cutaway of the machine (tank,
+pump, boiler, valve, grinder, brewer piston, cup, grounds bin), the front
+panel with its LEDs, a boiler temperature trace, and switches to remove the
+cup, drain the tank or break parts. It runs the real `controller` and `sim`
+packages compiled to WebAssembly, so what you see is what the firmware does.
+
+```sh
+web/build.sh                       # builds web/coffee.wasm
+python3 -m http.server -d web 8000 # open http://localhost:8000
+```
+
 ## Layout
 
 | Package | Runs on | What |
@@ -33,7 +46,8 @@ Spilled:  0.0 ml water, 0.0 g grounds
 | `board` | Arduino + desktop | Electrical layer: NTC thermistor table, pot, button ladder, flow meter, LED shift register, and `Firmware` — the whole main loop behind a 4-method `Pins` interface. |
 | `firmware/arduino` | Arduino | ~100 lines mapping `Pins` to TinyGo's `machine` package. |
 | `sim` | desktop | Physics of boiler, pump, grinder, brewer piston, cup; fault injection; harnesses that run the controller (or the complete firmware via simulated pins) against it. |
-| `cmd/coffeesim` | desktop | Watch a drink being made. |
+| `cmd/coffeesim` | desktop | Watch a drink being made in the terminal. |
+| `cmd/websim`, `web/` | browser | The visual simulator: `controller` + `sim` compiled to WebAssembly, drawn live. |
 
 ## Run it
 

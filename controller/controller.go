@@ -160,6 +160,12 @@ func (c *Controller) CurrentStep() Step {
 	return c.recipe.Steps[c.step]
 }
 
+// StepIndex reports the index of the step being executed.
+func (c *Controller) StepIndex() int { return c.step }
+
+// Setpoint reports the boiler target temperature in deci-°C.
+func (c *Controller) Setpoint() int32 { return c.setpoint }
+
 // DrinksMade counts drinks completed since power-up.
 func (c *Controller) DrinksMade() uint32 { return c.drinksMade }
 
