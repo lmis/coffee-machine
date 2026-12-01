@@ -1,5 +1,0 @@
-:set -H32m
-:set -isrc/lib
-:set -isrc/test
-:set +m
-:set +c
