@@ -153,14 +153,16 @@ func TestLayoutFits(t *testing.T) {
 
 func TestPrefsRoundTrip(t *testing.T) {
 	m := newMem()
-	if p, ok := LoadPrefs(m); ok || p != controller.DefaultPrefs {
+	var p controller.Prefs
+	if ok := LoadPrefs(m, &p); ok || p != controller.DefaultPrefs {
 		t.Fatal("blank EEPROM should give defaults")
 	}
-	p := controller.DefaultPrefs
+	p = controller.DefaultPrefs
 	p.BrewTemp, p.Dose, p.ShotScale, p.IdleOffMin = 935, 95, 120, 45
 	p.Slots[0] = controller.Slot{Days: 0x1f, From: 405, To: 540}
 	SavePrefs(m, &p)
-	got, ok := LoadPrefs(m)
+	var got controller.Prefs
+	ok := LoadPrefs(m, &got)
 	if !ok || got != p {
 		t.Fatalf("got %+v ok=%v", got, ok)
 	}
@@ -172,7 +174,7 @@ func TestPrefsRoundTrip(t *testing.T) {
 	}
 	// Flip a bit: the CRC catches it and we get defaults.
 	m.b[addrPrefs+headerSize+2] ^= 0x04
-	if got, ok := LoadPrefs(m); ok || got != controller.DefaultPrefs {
+	if ok := LoadPrefs(m, &got); ok || got != controller.DefaultPrefs {
 		t.Errorf("corrupt prefs accepted: %+v", got)
 	}
 }
@@ -182,7 +184,8 @@ func TestPrefsOutOfRangeAreClamped(t *testing.T) {
 	p := controller.DefaultPrefs
 	p.BrewTemp = 1500 // a validly-checksummed but dangerous value
 	SavePrefs(m, &p)
-	got, _ := LoadPrefs(m)
+	var got controller.Prefs
+	LoadPrefs(m, &got)
 	if got.BrewTemp != controller.MaxBrewTemp {
 		t.Errorf("brew temp %d", got.BrewTemp)
 	}

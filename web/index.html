@@ -134,6 +134,31 @@ canvas { width: 100%; height: 170px; display: block; }
 .log .tt { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .log .bad { color: var(--bad); } .log .good { color: var(--ok); }
 
+.buttons.drinks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.btn.small { font-size: .95rem; padding: 10px 4px; }
+.btn.power { grid-column: 1 / -1; }
+.pill.standby { color: var(--muted); }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; align-items: start; }
+.prefs { display: grid; gap: 10px; }
+.pref { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.pref .v { font: 500 1.05rem var(--mono); font-variant-numeric: tabular-nums; }
+.pref small { display: block; color: var(--muted); font-size: 12px; }
+.stepper { display: inline-flex; align-items: center; gap: 8px; }
+.stepper button { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: 600 18px var(--mono); cursor: pointer; }
+.stepper .v { min-width: 6.5ch; text-align: center; }
+.slots { font-family: var(--mono); font-size: 13px; display: grid; gap: 2px; margin: 6px 0 8px; }
+.kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: 13px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.bars { display: grid; gap: 4px; margin-bottom: 12px; }
+.bar { display: grid; grid-template-columns: 9ch minmax(0, 1fr) 3ch; gap: 8px; align-items: center; font-size: 12.5px; }
+.bar span:first-child { color: var(--muted); }
+.bar i { display: block; height: 8px; border-radius: 4px; background: var(--coffee); min-width: 2px; }
+.bar b { font: 500 12px var(--mono); text-align: right; }
+.term { background: #0f1418; color: #cfe3d4; border-radius: 10px; padding: 10px 12px; font: 12.5px/1.5 var(--mono); height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 0; }
+.term .cmd { color: #f0c674; }
+.termin { display: flex; gap: 8px; margin-top: 8px; }
+.termin input { flex: 1; min-width: 0; font: 13px var(--mono); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.clockline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-family: var(--mono); }
 .err { border: 1px solid var(--bad); color: var(--bad); border-radius: 10px; padding: 12px; }
 .foot { color: var(--muted); font-size: 12px; }
 </style>
@@ -142,7 +167,7 @@ canvas { width: 100%; height: 170px; display: block; }
   <header>
     <div>
       <h1>Doppio Bench</h1>
-      <p class="sub">The coffee machine's real Go controller and physics model, compiled to WebAssembly and running live in this page. Every valve, motor and heater state below comes from the same code that flashes onto the Arduino.</p>
+      <p class="sub">The coffee machine's complete Arduino firmware and a physics model of the machine, compiled to WebAssembly and running live in this page. Pins, EEPROM, watchdog and serial port are simulated; the code driving them is the code that ships.</p>
     </div>
     <div class="clock">
       <span class="t" id="clock">0.0 s</span>
@@ -265,10 +290,14 @@ canvas { width: 100%; height: 170px; display: block; }
     <div class="panel">
       <section class="card" aria-label="Front panel">
         <p class="label">Front panel</p>
-        <div class="buttons">
-          <button class="btn" id="bEspresso">Espresso</button>
-          <button class="btn primary" id="bDoppio">Doppio</button>
-          <button class="btn" id="bCancel">Cancel</button>
+        <div class="buttons drinks">
+          <button class="btn small" id="bEspresso" data-drink="espresso">Espresso</button>
+          <button class="btn small primary" id="bDoppio" data-drink="doppio">Doppio</button>
+          <button class="btn small" id="bRistretto" data-drink="ristretto">Ristretto</button>
+          <button class="btn small" id="bLungo" data-drink="lungo">Lungo</button>
+          <button class="btn small" id="bAmericano" data-drink="americano">Americano</button>
+          <button class="btn small" id="bHotWater" data-drink="hot water">Hot water</button>
+          <button class="btn small power" id="bCancel">Cancel / Power</button>
         </div>
         <div class="leds" style="margin-top:14px">
           <span class="led" id="lReady" style="--c: var(--ok)"><i></i>Ready</span>
@@ -278,6 +307,7 @@ canvas { width: 100%; height: 170px; display: block; }
           <span class="led" id="lWater" style="--c: var(--water)"><i></i>Water</span>
           <span class="led" id="lBeans" style="--c: var(--crema)"><i></i>Beans</span>
           <span class="led" id="lBin" style="--c: var(--warn)"><i></i>Bin full</span>
+          <span class="led" id="lStandby" style="--c: var(--steel)"><i></i>Standby</span>
         </div>
       </section>
 
@@ -285,6 +315,7 @@ canvas { width: 100%; height: 170px; display: block; }
         <div class="status">
           <span class="pill idle" id="mode">idle</span>
           <span class="fault" id="fault"></span>
+          <span class="clockline" id="wall">Mon 07:00</span>
         </div>
         <div class="readouts" style="margin-top:12px">
           <div class="ro"><b id="rCup">0.0 ml</b><span>in the cup</span></div>
@@ -339,18 +370,65 @@ canvas { width: 100%; height: 170px; display: block; }
           <button class="chip danger" data-fault="heaterWelded" aria-pressed="false">Welded relay</button>
           <button class="chip danger" data-fault="brewerStuck" aria-pressed="false">Stuck brewer</button>
           <button class="chip danger" data-fault="sensorOpen" aria-pressed="false">Thermistor unplugged</button>
+          <button class="chip danger" id="cHang">Crash firmware</button>
         </div>
       </div>
       <div>
         <p class="label">Power</p>
-        <div class="chips"><button class="chip" id="cReset">Power cycle (cold start)</button></div>
+        <div class="chips">
+          <button class="chip" id="cPower">Power cycle</button>
+          <button class="chip" id="cWdt" aria-pressed="true">Watchdog fitted</button>
+          <button class="chip" id="cReset">Factory new</button>
+        </div>
+        <p class="foot" id="reboots" style="margin:8px 0 0"></p>
       </div>
     </div>
   </section>
 
-  <section class="card" aria-label="Event log">
-    <p class="label">Event log</p>
-    <ol class="log" id="log"></ol>
+  <div class="cols">
+    <section class="card" aria-label="Settings">
+      <p class="label">Settings <span style="text-transform:none;letter-spacing:0">(stored in EEPROM, sent as console commands)</span></p>
+      <div class="prefs">
+        <div class="pref"><div>Brew temperature<small>85.0 to 96.0 °C</small></div>
+          <div class="stepper"><button id="tDn" aria-label="Lower temperature">−</button><span class="v" id="pTemp">92.0 °C</span><button id="tUp" aria-label="Raise temperature">+</button></div></div>
+        <div class="pref"><div>Dose per puck<small>7.0 to 11.0 g</small></div>
+          <div class="stepper"><button id="dDn" aria-label="Less coffee">−</button><span class="v" id="pDose">9.0 g</span><button id="dUp" aria-label="More coffee">+</button></div></div>
+        <div class="pref"><div>Shot size<small>70 to 150 % of each recipe</small></div>
+          <div class="stepper"><button id="sDn" aria-label="Smaller shots">−</button><span class="v" id="pShot">100 %</span><button id="sUp" aria-label="Bigger shots">+</button></div></div>
+        <div class="pref"><div>Standby after<small>idle minutes, 0 = never</small></div>
+          <div class="stepper"><button id="iDn" aria-label="Sooner">−</button><span class="v" id="pIdle">30 min</span><button id="iUp" aria-label="Later">+</button></div></div>
+      </div>
+      <p class="label" style="margin-top:16px">Warm-up schedule</p>
+      <div class="slots" id="slots"></div>
+      <div class="chips">
+        <button class="chip" id="schedWk">Weekdays 06:45–09:00</button>
+        <button class="chip" id="schedOff">Clear schedule</button>
+        <button class="chip" id="skip1">Skip ahead 1 h</button>
+        <button class="chip" id="skipMorning">Skip to next 06:40</button>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Statistics">
+      <p class="label">Lifetime stats</p>
+      <div class="bars" id="bars"></div>
+      <dl class="kv" id="kv"></dl>
+    </section>
+  </div>
+
+  <section class="card" aria-label="Serial console">
+    <p class="label">Serial console · 9600 baud on the real machine, translated from its compact protocol</p>
+    <pre class="term" id="term" aria-live="polite"></pre>
+    <form class="termin" id="termForm">
+      <input id="termIn" autocomplete="off" spellcheck="false" placeholder="type a command, e.g. stats, prefs, set temp 93.5, sched, log, help">
+      <button class="chip" type="submit">Send</button>
+    </form>
+    <div class="chips" style="margin-top:8px">
+      <button class="chip" data-cmd="status">status</button>
+      <button class="chip" data-cmd="stats">stats</button>
+      <button class="chip" data-cmd="log">log</button>
+      <button class="chip" data-cmd="prefs">prefs</button>
+      <button class="chip" data-cmd="help">help</button>
+    </div>
   </section>
 
   <p class="foot">Source: github.com/lmis/coffee-machine. Controller in <code>controller/</code>, physics in <code>sim/</code>, browser bridge in <code>cmd/websim</code>.</p>
@@ -360,72 +438,73 @@ canvas { width: 100%; height: 170px; display: block; }
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  let speed = 20, last = null, prev = null, steps = [], recipeName = "", history = [];
   const tok = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  let speed = 20, last = null, steps = [], recipeName = "", history = [], busy = false, S = null;
+  const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const clockText = (m, ok) => ok ? `${DAYS[Math.floor(m / 1440)]} ${String(Math.floor(m % 1440 / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}` : "no clock";
 
-  function fail(msg) {
-    const e = $("error");
-    e.hidden = false;
-    e.textContent = msg;
+  function fail(msg) { const e = $("error"); e.hidden = false; e.textContent = msg; }
+
+  // ---- serial console ----
+  const term = $("term");
+  function termAppend(text, cls) {
+    if (!text) return;
+    const span = document.createElement("span");
+    if (cls) span.className = cls;
+    span.textContent = text.endsWith("\n") ? text : text + "\n";
+    const atBottom = term.scrollTop + term.clientHeight >= term.scrollHeight - 8;
+    term.appendChild(span);
+    while (term.childNodes.length > 400) term.firstChild.remove();
+    if (atBottom) term.scrollTop = term.scrollHeight;
+  }
+  function pumpSerial() {
+    const [text] = coffee.serialRead();
+    termAppend(text);
+  }
+  function send(cmd) {
+    termAppend("> " + cmd, "cmd");
+    const local = coffee.serial(cmd);
+    if (local) termAppend(local);
+    pumpSerial();
   }
 
-  // ---- log ----
-  function log(t, text, cls) {
-    const li = document.createElement("li");
-    li.innerHTML = `<span class="tt">${t.toFixed(1)}s</span><span class="${cls || ""}"></span>`;
-    li.lastChild.textContent = text;
-    const ol = $("log");
-    ol.prepend(li);
-    while (ol.children.length > 80) ol.lastChild.remove();
-  }
+  // ---- drawing ----
   const fmtStep = (s) => {
-    if (!s) return "";
     switch (s.op) {
       case "heat": return `heat to ${(s.arg / 10).toFixed(1)} °C`;
       case "grind": return `grind ${(s.arg / 10).toFixed(1)} g`;
       case "extract": return `extract ${(s.arg / 10).toFixed(0)} ml`;
+      case "hot water": return `hot water ${(s.arg / 10).toFixed(0)} ml`;
       case "tamp": return "tamp";
       case "eject": return "eject puck";
     }
     return s.op;
   };
-
-  // ---- drawing ----
-  const lerp = (a, b, t) => a + (b - a) * t;
-  function tempColor(c) {
-    // cold tank water -> brew-hot, mixed in a perceptual space so it never passes through green
-    const t = Math.max(0, Math.min(1, (c - 20) / 75));
-    return `color-mix(in oklab, var(--heat) ${Math.round(t * 100)}%, var(--water))`;
-  }
-  function setLive(id, on) { $(id).classList.toggle("live", on); }
+  const tempColor = (c) => `color-mix(in oklab, var(--heat) ${Math.round(Math.max(0, Math.min(1, (c - 20) / 75)) * 100)}%, var(--water))`;
+  const setLive = (id, on) => $(id).classList.toggle("live", on);
 
   function draw(s) {
     $("clock").textContent = s.t.toFixed(1) + " s";
-    // tank
     const th = 240 * Math.min(1, s.tank / 1500);
     $("tankWater").setAttribute("y", 310 - th); $("tankWater").setAttribute("height", th);
     $("tankVal").textContent = Math.round(s.tank) + " ml";
-    // pump & pipes
     const flowing = s.out.pump && !s.faults.pumpDead && s.tank > 0;
     $("pumpRotor").classList.toggle("on", s.out.pump);
     setLive("p1", flowing); setLive("p2", flowing);
     const through = flowing && s.out.valve;
     setLive("p3", through); setLive("p4", through); setLive("p5", through);
     $("valve").setAttribute("fill", s.out.valve ? tok("--water") : tok("--panel"));
-    // boiler
     $("boilerWater").style.fill = tempColor(s.boilerTemp);
     $("boilerVal").textContent = s.boilerTemp.toFixed(1) + " °C";
-    $("setVal").textContent = "set " + s.setpoint.toFixed(1);
+    $("setVal").textContent = s.standby ? "standby" : "set " + s.setpoint.toFixed(1);
     const heating = (s.out.heater || s.faults.heaterWelded) && !s.faults.heaterDead;
     $("coil").setAttribute("stroke", heating ? tok("--heat") : tok("--steel"));
     $("coilGlow").setAttribute("opacity", heating ? .8 : 0);
-    // beans & grinder
     const bh = 74 * Math.min(1, s.hopper / 250);
     $("beansFill").setAttribute("y", 96 - bh); $("beansFill").setAttribute("height", bh);
     $("beanVal").textContent = Math.round(s.hopper) + " g";
     $("burr").classList.toggle("on", s.out.grinder);
     $("groundsStream").setAttribute("opacity", s.out.grinder && s.hopper > 0 ? 1 : 0);
-    // brewer piston: 0% -> y 360 (bottom), 100% -> y 180 (against shower head)
     const top = 360 - s.brewerPos / 100 * 182;
     const gh = Math.min(1, s.chamber / 12) * 34;
     $("grounds").setAttribute("y", top - gh); $("grounds").setAttribute("height", gh);
@@ -433,24 +512,25 @@ canvas { width: 100%; height: 170px; display: block; }
     $("pistonRod").setAttribute("y", top + 12);
     $("pistonRod").setAttribute("height", Math.max(0, 392 - top - 12));
     $("posVal").textContent = Math.round(s.brewerPos) + " %";
-    // cup
+    // cup: espresso cup for small drinks, the same outline scaled for mugs
+    const big = s.cupVolume > 90 || ["americano", "hot water"].includes(s.recipe);
+    const cap = big ? 220 : 90;
     $("cupGroup").setAttribute("opacity", s.cupPresent ? 1 : 0);
     $("cupGhost").setAttribute("opacity", s.cupPresent ? 0 : .8);
-    const ch = 62 * Math.min(1, s.cupVolume / 90);
-    const crema = s.cupVolume > 0 ? Math.min(4, ch) : 0;
+    const ch = 62 * Math.min(1, s.cupVolume / cap);
+    const crema = s.cupCoffee > 0 ? Math.min(4, ch) : 0;
     $("cupCoffee").setAttribute("y", 500 - ch); $("cupCoffee").setAttribute("height", ch);
+    $("cupCoffee").setAttribute("fill", s.cupCoffee > 0 ? tok("--coffee") : tok("--water"));
     $("cupCrema").setAttribute("y", 500 - ch); $("cupCrema").setAttribute("height", crema);
     $("cupVal").textContent = s.cupPresent ? s.cupVolume.toFixed(1) + " ml" : "no cup";
     $("coffeeStream").setAttribute("opacity", through ? 1 : 0);
     $("coffeeStream").setAttribute("y2", s.cupPresent ? 500 - ch : 500);
-    // bin
     const pk = $("pucks");
-    if (pk.childElementCount !== s.bin) {
+    if (pk.childElementCount !== Math.min(s.bin, 10)) {
       pk.innerHTML = "";
-      for (let i = 0; i < s.bin; i++) {
+      for (let i = 0; i < Math.min(s.bin, 10); i++) {
         const e = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-        const col = i % 2, row = Math.floor(i / 2);
-        e.setAttribute("x", 520 + col * 44); e.setAttribute("y", 486 - row * 13);
+        e.setAttribute("x", 520 + (i % 2) * 44); e.setAttribute("y", 486 - Math.floor(i / 2) * 13);
         e.setAttribute("width", 36); e.setAttribute("height", 10); e.setAttribute("rx", 5);
         e.setAttribute("fill", "url(#grounds)");
         pk.appendChild(e);
@@ -458,38 +538,77 @@ canvas { width: 100%; height: 170px; display: block; }
     }
     $("binVal").textContent = `${s.bin} / ${s.binCap}`;
 
-    // panel
     const led = (id, on) => $(id).classList.toggle("on", on);
-    led("lReady", s.out.ready); led("lBusy", s.out.busy); led("lError", s.out.error);
-    led("lCup", s.out.needCup); led("lWater", s.out.waterLow); led("lBeans", s.out.beansLow); led("lBin", s.out.binFull);
-    const m = $("mode"); m.textContent = s.mode; m.className = "pill " + s.mode;
+    const o = s.hung ? {} : s.out; // a crashed board freezes its LEDs; show them dark
+    led("lReady", o.ready); led("lBusy", o.busy); led("lError", o.error); led("lCup", o.needCup);
+    led("lWater", o.waterLow); led("lBeans", o.beansLow); led("lBin", o.binFull); led("lStandby", o.standby);
+    const m = $("mode");
+    const label = s.hung ? "crashed" : s.standby ? "standby" : s.mode;
+    m.textContent = label; m.className = "pill " + (s.hung ? "halted" : s.standby ? "standby" : s.mode);
     $("fault").textContent = s.fault !== "none" ? "fault: " + s.fault : "";
+    $("wall").textContent = clockText(s.clock, s.clockOK);
     $("rCup").textContent = s.cupVolume.toFixed(1) + " ml";
     $("rCoffee").textContent = s.cupCoffee.toFixed(1) + " g";
     $("rWaterT").textContent = s.cupVolume > 0 ? `${s.cupMin.toFixed(1)}–${s.cupMax.toFixed(1)}` : "–";
-    $("rDrinks").textContent = s.drinks;
+    $("rDrinks").textContent = s.stats.total;
     $("cCup").setAttribute("aria-pressed", s.cupPresent);
     $("cCup").textContent = s.cupPresent ? "Cup in place" : "Cup removed";
     document.querySelectorAll("[data-fault]").forEach((b) => b.setAttribute("aria-pressed", !!s.faults[b.dataset.fault]));
+    $("cWdt").setAttribute("aria-pressed", !s.noWatchdog);
+    $("cHang").setAttribute("aria-pressed", s.hung);
+    $("reboots").textContent = `Reboots this session: ${s.reboots} · EEPROM byte writes: ${s.eepromWrites}`;
 
-    // recipe
+    // recipe progress
     if (s.steps.length) { steps = s.steps; recipeName = s.recipe; }
-    const ol = $("steps");
     if (steps.length) {
       $("recipeLabel").textContent = "Recipe · " + recipeName;
       const brewing = s.mode === "brewing";
-      const finished = !brewing && prev && s.fault === "none";
-      ol.innerHTML = steps.map((st, i) => {
-        let cls = "todo";
-        if (brewing) cls = i < s.step ? "done" : i === s.step ? "now" : "todo";
-        else if (finished || s.drinks > 0 && s.fault === "none") cls = "done";
+      $("steps").innerHTML = steps.map((st, i) => {
+        const cls = brewing ? (i < s.step ? "done" : i === s.step ? "now" : "todo") : (s.fault === "none" ? "done" : "todo");
         return `<li class="${cls}"><span>${fmtStep(st)}</span></li>`;
       }).join("");
     }
+
+    // settings
+    const p = s.prefs;
+    $("pTemp").textContent = p.temp.toFixed(1) + " °C";
+    $("pDose").textContent = p.dose.toFixed(1) + " g";
+    $("pShot").textContent = p.shot + " %";
+    $("pIdle").textContent = p.idle ? p.idle + " min" : "never";
+    $("slots").innerHTML = p.slots.map((sl, i) => {
+      if (!sl.days) return `<div>${i + 1}  off</div>`;
+      const d = [..."MTWTFSS"].map((c, k) => sl.days & (1 << k) ? c : "-").join("");
+      const hm = (v) => `${String(Math.floor(v / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`;
+      return `<div>${i + 1}  ${d}  ${hm(sl.from)}–${hm(sl.to)}</div>`;
+    }).join("");
+
+    // stats
+    const st = s.stats;
+    const max = Math.max(1, ...st.drinks.map((d) => d.n));
+    $("bars").innerHTML = st.drinks.map((d) =>
+      `<div class="bar"><span>${d.name}</span><i style="width:${(d.n / max * 100).toFixed(0)}%"></i><b>${d.n}</b></div>`).join("");
+    const rows = [
+      ["Shots pulled", st.shots],
+      ["Extraction min / avg / max", st.shots ? `${st.shotMin.toFixed(1)} / ${st.shotAvg.toFixed(1)} / ${st.shotMax.toFixed(1)} s` : "–"],
+      ["Average brew temperature", st.shots ? st.tempAvg.toFixed(1) + " °C" : "–"],
+      ["Water pumped", (st.waterMl / 1000).toFixed(2) + " l"],
+      ["Coffee ground", st.groundG.toFixed(1) + " g"],
+      ["Pucks to the bin", st.pucks],
+      ["Heater on", (st.heaterSec / 60).toFixed(1) + " min"],
+      ["Pump on", (st.pumpSec / 60).toFixed(1) + " min"],
+      ["Boots / watchdog resets", `${st.boots} / ${st.watchdog}`],
+      ["Faults", st.faults.length ? st.faults.map((f) => `${f.name} ${f.n}`).join(", ") : "none"],
+    ];
+    $("kv").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
   }
 
   // ---- chart ----
   const cv = $("chart"), ctx = cv.getContext("2d");
+  function sample() {
+    const [t, temp, sensor, sp, pump, standby] = coffee.sample();
+    history.push({ t, temp, sensor, sp: standby ? null : sp, pump });
+    if (history.length > 8000) history = history.slice(-5000);
+  }
   function chart(s) {
     const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
     if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
@@ -506,15 +625,19 @@ canvas { width: 100%; height: 170px; display: block; }
     }
     for (let m = Math.ceil(t0 / 60) * 60; m <= t1; m += 60) {
       if (m < 0) continue;
-      ctx.fillText((m / 60) + " min", Math.min(x(m) - 12, w - 44), h - 4);
+      ctx.fillText(Math.round(m / 60) + " min", Math.min(x(m) - 12, w - 50), h - 4);
     }
     const pts = history.filter((p) => p.t >= t0);
-    // pump bands
     ctx.fillStyle = tok("--water-soft");
     for (let i = 1; i < pts.length; i++) if (pts[i].pump) ctx.fillRect(x(pts[i - 1].t), padT, x(pts[i].t) - x(pts[i - 1].t) + .5, h - padT - padB);
     const line = (key, color, dash, width) => {
       ctx.strokeStyle = color; ctx.setLineDash(dash); ctx.lineWidth = width; ctx.beginPath();
-      pts.forEach((p, i) => (i ? ctx.lineTo(x(p.t), y(p[key])) : ctx.moveTo(x(p.t), y(p[key]))));
+      let pen = false;
+      for (const p of pts) {
+        if (p[key] == null) { pen = false; continue; }
+        pen ? ctx.lineTo(x(p.t), y(p[key])) : ctx.moveTo(x(p.t), y(p[key]));
+        pen = true;
+      }
       ctx.stroke(); ctx.setLineDash([]);
     };
     line("sp", tok("--ok"), [4, 4], 1.5);
@@ -526,61 +649,56 @@ canvas { width: 100%; height: 170px; display: block; }
     }
   }
 
-  // ---- events ----
-  function events(s) {
-    if (!prev) { prev = s; return; }
-    if (s.mode !== prev.mode) {
-      if (s.mode === "brewing") log(s.t, `order: ${s.recipe}`);
-      if (s.mode === "idle" && prev.mode === "brewing" && s.fault === "none")
-        log(s.t, `${recipeName} ready: ${s.cupVolume.toFixed(1)} ml, ${s.cupCoffee.toFixed(1)} g, brewed at ${s.cupAvg.toFixed(1)} °C`, "good");
-      if (s.mode === "cleanup") log(s.t, `aborted (${s.fault}), cleaning up`, "bad");
-      if (s.mode === "halted") log(s.t, `HALTED: ${s.fault}, everything off until power cycle`, "bad");
-      if (s.mode === "idle" && prev.mode === "cleanup") log(s.t, "brewer emptied and parked");
+  // ---- time ----
+  function advance(ms) {
+    while (ms > 0) {
+      const chunk = Math.min(ms, 200);
+      coffee.run(chunk);
+      ms -= chunk;
+      sample();
     }
-    if (s.mode === "brewing" && (s.step !== prev.step || prev.mode !== "brewing") && s.steps[s.step])
-      log(s.t, fmtStep(s.steps[s.step]));
-    if (s.fault !== prev.fault && s.fault !== "none" && s.mode === "idle")
-      log(s.t, `refused: ${s.fault}`, "bad");
-    prev = s;
+  }
+  // Jump far ahead quickly, keeping the last 4 minutes of chart detail.
+  function skip(ms) {
+    if (busy) return;
+    busy = true;
+    const fast = Math.max(0, ms - 240000);
+    if (fast) { coffee.run(fast); history = []; }
+    advance(ms - fast);
+    pumpSerial();
+    busy = false;
   }
 
-  // ---- loop ----
   function frame(now) {
     if (last == null) last = now;
     const dtReal = Math.min(100, now - last); last = now;
-    if (speed > 0) {
-      let ms = Math.round(dtReal * speed / 10) * 10;
-      while (ms > 0) {
-        const chunk = Math.min(ms, 200);
-        coffee.run(chunk);
-        ms -= chunk;
-        const s = coffee.state();
-        history.push({ t: s.t, temp: s.boilerTemp, sensor: s.sensorTemp, sp: s.setpoint, pump: s.out.pump && s.out.valve });
-        events(s);
-      }
-      if (history.length > 6000) history = history.slice(-4000);
+    if (speed > 0 && !busy) {
+      advance(Math.round(dtReal * speed / 10) * 10);
+      pumpSerial();
     }
-    const s = coffee.state();
-    draw(s); chart(s);
+    S = coffee.state();
+    draw(S); chart(S);
     requestAnimationFrame(frame);
   }
 
   function wire() {
     const act = (id, f) => $(id).addEventListener("click", f);
-    act("bEspresso", () => coffee.press("espresso"));
-    act("bDoppio", () => coffee.press("doppio"));
+    document.querySelectorAll("[data-drink]").forEach((b) => b.addEventListener("click", () => coffee.press(b.dataset.drink)));
     act("bCancel", () => coffee.press("cancel"));
-    act("cCup", () => coffee.setCup(!coffee.state().cupPresent));
+    act("cCup", () => coffee.setCup(!S.cupPresent));
     act("cNewCup", () => coffee.newCup());
     act("cWater", () => coffee.refillWater());
     act("cBeans", () => coffee.refillBeans());
     act("cBin", () => coffee.emptyBin());
     act("cDrain", () => coffee.drainTank());
+    act("cHang", () => { coffee.hang(); termAppend("-- firmware crashed: outputs frozen, watchdog counting --", "cmd"); });
+    act("cWdt", () => coffee.setWatchdog(S.noWatchdog));
+    act("cPower", () => { coffee.powerCycle(); });
     act("cReset", () => {
-      const f = coffee.state().faults;
-      coffee.reset(); history = []; prev = null; steps = [];
-      for (const k in f) if (f[k]) coffee.setFault(k, true); // broken parts stay broken
-      $("log").innerHTML = ""; log(0, "power on, cold machine");
+      const f = S.faults;
+      coffee.reset(); history = []; steps = []; term.textContent = "";
+      for (const k in f) if (f[k]) coffee.setFault(k, true);
+      pumpSerial();
     });
     document.querySelectorAll("[data-fault]").forEach((b) =>
       b.addEventListener("click", () => coffee.setFault(b.dataset.fault, b.getAttribute("aria-pressed") !== "true")));
@@ -588,6 +706,31 @@ canvas { width: 100%; height: 170px; display: block; }
       speed = +b.dataset.s;
       document.querySelectorAll("#speed button").forEach((o) => o.setAttribute("aria-pressed", o === b));
     }));
+    // settings send real console commands, exactly as a person at a terminal would
+    const step = (id, f) => act(id, () => send(f(S.prefs)));
+    step("tDn", (p) => `set temp ${(p.temp - 0.5).toFixed(1)}`);
+    step("tUp", (p) => `set temp ${(p.temp + 0.5).toFixed(1)}`);
+    step("dDn", (p) => `set dose ${(p.dose - 0.5).toFixed(1)}`);
+    step("dUp", (p) => `set dose ${(p.dose + 0.5).toFixed(1)}`);
+    step("sDn", (p) => `set shot ${p.shot - 10}`);
+    step("sUp", (p) => `set shot ${p.shot + 10}`);
+    step("iDn", (p) => `set idle ${Math.max(0, p.idle - 5)}`);
+    step("iUp", (p) => `set idle ${p.idle + 5}`);
+    act("schedWk", () => send("sched 1 weekdays 06:45 09:00"));
+    act("schedOff", () => { for (let i = 1; i <= 4; i++) send(`sched ${i} off`); });
+    act("skip1", () => skip(3600000));
+    act("skipMorning", () => {
+      const m = S.clock % 1440, target = 6 * 60 + 40;
+      const mins = (target - m + 1440) % 1440 || 1440;
+      skip(mins * 60000);
+    });
+    document.querySelectorAll("[data-cmd]").forEach((b) => b.addEventListener("click", () => send(b.dataset.cmd)));
+    $("termForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const v = $("termIn").value.trim();
+      if (v) send(v);
+      $("termIn").value = "";
+    });
   }
 
   async function start() {
@@ -599,7 +742,7 @@ canvas { width: 100%; height: 170px; display: block; }
       const { instance } = await WebAssembly.instantiate(await resp.arrayBuffer(), go.importObject);
       window.onCoffeeReady = () => {
         wire();
-        log(0, "power on, cold machine");
+        S = coffee.state();
         coffee.press("doppio"); // open on the interesting part
         requestAnimationFrame(frame);
       };

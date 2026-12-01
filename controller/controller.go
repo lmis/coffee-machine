@@ -176,9 +176,20 @@ type Controller struct {
 
 // New returns a controller with the given calibration and preferences.
 func New(cfg Config, p Prefs) *Controller {
-	cfg.sanitize()
-	p.Validate()
-	return &Controller{cfg: cfg, prefs: p, setpoint: p.BrewTemp}
+	c := &Controller{}
+	c.Init(&cfg, &p)
+	return c
+}
+
+// Init prepares a controller in place, without allocating; the firmware
+// keeps it in static memory.
+func (c *Controller) Init(cfg *Config, p *Prefs) {
+	*c = Controller{}
+	c.cfg = *cfg
+	c.cfg.sanitize()
+	c.prefs = *p
+	c.prefs.Validate()
+	c.setpoint = c.prefs.BrewTemp
 }
 
 // Mode reports the current mode.
@@ -215,20 +226,20 @@ func (c *Controller) Setpoint() int32 { return c.setpoint }
 // DrinksMade counts drinks completed since power-up.
 func (c *Controller) DrinksMade() uint32 { return c.drinksMade }
 
-// Prefs returns the current preferences.
-func (c *Controller) Prefs() Prefs { return c.prefs }
+// Prefs returns the current preferences. Copy them before changing.
+func (c *Controller) Prefs() *Prefs { return &c.prefs }
 
 // SetPrefs validates and applies new preferences. It reports whether any
 // value had to be clamped.
-func (c *Controller) SetPrefs(now uint32, p Prefs) (clamped bool) {
+//
+//go:noinline
+func (c *Controller) SetPrefs(now uint32, p *Prefs) (clamped bool) {
 	clamped = p.Validate()
-	if p != c.prefs {
-		c.prefs = p
-		if !c.brewing {
-			c.setpoint = p.BrewTemp
-		}
-		c.event(now, EvPrefs, 0, 0)
+	c.prefs = *p
+	if !c.brewing {
+		c.setpoint = p.BrewTemp
 	}
+	c.event(now, EvPrefs, 0, 0)
 	return clamped
 }
 
@@ -236,7 +247,7 @@ func (c *Controller) SetPrefs(now uint32, p Prefs) (clamped bool) {
 func (c *Controller) Stats() *Stats { return &c.stats }
 
 // SetStats restores counters loaded from storage.
-func (c *Controller) SetStats(s Stats) { c.stats = s }
+func (c *Controller) SetStats(s *Stats) { c.stats = *s }
 
 // Log returns the event log.
 func (c *Controller) Log() *Log { return &c.log }

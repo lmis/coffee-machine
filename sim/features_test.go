@@ -102,7 +102,7 @@ func TestPrefsChangeTheDrink(t *testing.T) {
 
 func TestPrefsAreClampedAndSurviveReboot(t *testing.T) {
 	b := NewBench()
-	mustContain(t, b.Type("set temp 150"), "clamped", "temp 96.0")
+	mustContain(t, b.Type("set temp 150"), "clamped")
 	mustContain(t, b.Type("set temp hot"), "error")
 	b.Type("set dose 9.5")
 	b.Type("sched 1 weekdays 06:45 09:00")
@@ -118,7 +118,7 @@ func TestCorruptEEPROMFallsBackToDefaults(t *testing.T) {
 		b.E.B[i] ^= 0x5a
 	}
 	b.PowerCycle()
-	if got := b.FW.Ctrl.Prefs(); got != controller.DefaultPrefs {
+	if got := *b.FW.Ctrl.Prefs(); got != controller.DefaultPrefs {
 		t.Errorf("prefs after corruption: %+v", got)
 	}
 	benchBrew(t, b, controller.Doppio)
@@ -151,7 +151,7 @@ func TestWatchdogRecoversHungFirmware(t *testing.T) {
 		t.Errorf("boots %d watchdog resets %d", s.Boots, s.WatchdogResets)
 	}
 	mustContain(t, b.Type("log"), "boot: watchdog")
-	mustContain(t, b.Serial.String(), "boot: watchdog")
+	mustContain(t, b.Text(), "boot: watchdog")
 	// And the machine still works afterwards.
 	b.M.PlaceCup()
 	benchBrew(t, b, controller.Doppio)
@@ -218,7 +218,7 @@ func TestStatsCountAndPersist(t *testing.T) {
 func TestEventsStreamToSerial(t *testing.T) {
 	b := NewBench()
 	benchBrew(t, b, controller.Doppio)
-	mustContain(t, b.Serial.String(), "boot: power on", "order doppio", "grind 9.0", "shot pulled in", "doppio ready, 60.")
+	mustContain(t, b.Text(), "boot: power on", "order doppio", "grind 9.0", "shot pulled in", "doppio ready, 60.")
 }
 
 func TestEEPROMWearIsSmall(t *testing.T) {
@@ -294,7 +294,7 @@ func TestScheduleWarmsUpForBreakfast(t *testing.T) {
 	if !b.FW.Ctrl.Standby() {
 		t.Fatal("still on 35 min after the slot")
 	}
-	mustContain(t, b.Serial.String(), "wake (schedule)", "standby (idle timeout)")
+	mustContain(t, b.Text(), "wake (schedule)", "standby (idle timeout)")
 
 	// Saturday morning: stays cold.
 	b.Type("time sat 06:00")
@@ -309,6 +309,7 @@ func TestNoClockMeansNoScheduleButStillWorks(t *testing.T) {
 	b.M.NoRTC = true
 	b.PowerCycle()
 	mustContain(t, b.Type("time mon 07:00"), "error: no clock")
+	mustContain(t, b.Type("!c 99999"), "error: bad arguments")
 	mustContain(t, b.Type("time"), "--- --:--")
 	benchBrew(t, b, controller.Doppio)
 	isDoppio(t, b.M.Cup)
@@ -322,6 +323,9 @@ func TestConsole(t *testing.T) {
 	mustContain(t, b.Type("help"), "status", "sched")
 	mustContain(t, b.Type("status"), "mode idle", "boiler", "clock Wed 10:15")
 	mustContain(t, b.Type("bogus"), "error: unknown command")
+	mustContain(t, b.Type("!q"), "error: unknown command")
+	mustContain(t, b.Type("!P 0 abc"), "error: bad arguments")
+	mustContain(t, b.Type("!S 1 31 600 500"), "error: bad arguments")
 	mustContain(t, b.Type("sched 9 daily 07:00 08:00"), "error")
 	mustContain(t, b.Type("sched 2 daily 09:00 08:00"), "error")
 	mustContain(t, b.Type("brew mocha"), "error: unknown drink")

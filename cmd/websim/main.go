@@ -1,26 +1,38 @@
 //go:build js && wasm
 
-// Command websim exposes the real controller and the physics simulation
-// to a web page as a global `coffee` object. Build with web/build.sh.
+// Command websim runs the complete firmware (board + controller) against
+// the physics simulation on a virtual bench, and exposes it to a web page
+// as a global `coffee` object. Build with web/build.sh.
 package main
 
 import (
 	"syscall/js"
 
+	"github.com/lmis/coffee-machine/board/human"
 	"github.com/lmis/coffee-machine/controller"
 	"github.com/lmis/coffee-machine/sim"
 )
 
-var h *sim.Harness
+var (
+	b       *sim.Bench
+	serialN int          // bytes of serial output already handed to the page
+	text    human.Stream // translates the machine's compact protocol
+)
 
 func reset() {
-	h = sim.NewHarness()
+	b = sim.NewBenchAt(7 * 60) // Monday 07:00
+	serialN = 0
+	text = human.Stream{}
 }
 
 func state() map[string]any {
-	m, c, out := h.M, h.C, h.Out
+	m, fw := b.M, b.FW
+	c := fw.Ctrl
+	out := fw.Out
 	steps := []any{}
+	recipe := ""
 	if r := c.Recipe(); r != nil {
+		recipe = r.Name()
 		for _, st := range r.Steps {
 			if st.Op == controller.OpEnd {
 				break
@@ -28,45 +40,59 @@ func state() map[string]any {
 			steps = append(steps, map[string]any{"op": st.Op.String(), "arg": int(st.Arg)})
 		}
 	}
-	recipe := ""
-	if r := c.Recipe(); r != nil {
-		recipe = r.Name
+	s := c.Stats()
+	drinks := []any{}
+	for id := controller.RecipeID(0); id < controller.NumRecipes; id++ {
+		drinks = append(drinks, map[string]any{"name": id.String(), "n": int(s.Drinks[id])})
+	}
+	faults := []any{}
+	for f := controller.Fault(1); f < controller.NumFaults; f++ {
+		if s.Faults[f] > 0 {
+			faults = append(faults, map[string]any{"name": f.String(), "n": int(s.Faults[f])})
+		}
+	}
+	p := c.Prefs()
+	slots := []any{}
+	for _, sl := range p.Slots {
+		slots = append(slots, map[string]any{"days": int(sl.Days), "from": int(sl.From), "to": int(sl.To)})
 	}
 	return map[string]any{
-		"t":          m.Time,
-		"mode":       c.Mode().String(),
-		"fault":      c.Fault().String(),
-		"critical":   c.Fault().Critical(),
-		"recipe":     recipe,
-		"steps":      steps,
-		"step":       c.StepIndex(),
-		"setpoint":   float64(c.Setpoint()) / 10,
-		"drinks":     int(c.DrinksMade()),
-		"boilerTemp": m.BoilerTemp,
-		"sensorTemp": m.SensorTemp,
-		"tank":       m.Tank,
-		"hopper":     m.Hopper,
-		"bin":        m.BinPucks,
-		"binCap":     sim.BinCapacity,
-		"chamber":    m.Chamber,
-		"brewerPos":  m.BrewerPos,
-		"flow":       m.FlowMeterMl,
-		"cupPresent": m.CupPresent,
-		"cupVolume":  m.Cup.Volume,
-		"cupCoffee":  m.Cup.Coffee,
-		"cupPucks":   m.Cup.Pucks,
-		"cupMin":     m.Cup.MinTemp,
-		"cupMax":     m.Cup.MaxTemp,
-		"cupAvg":     m.Cup.AvgTemp(),
-		"spillWater": m.SpilledWater,
-		"spillGrnd":  m.SpilledGrounds,
-		"maxTemp":    m.MaxBoilerTemp,
+		"t":            m.Time,
+		"mode":         c.Mode().String(),
+		"standby":      c.Standby(),
+		"fault":        c.Fault().String(),
+		"recipe":       recipe,
+		"steps":        steps,
+		"step":         c.StepIndex(),
+		"setpoint":     float64(c.Setpoint()) / 10,
+		"drinks":       int(c.DrinksMade()),
+		"boilerTemp":   m.BoilerTemp,
+		"sensorTemp":   m.SensorTemp,
+		"tank":         m.Tank,
+		"hopper":       m.Hopper,
+		"bin":          m.BinPucks,
+		"binCap":       sim.BinCapacity,
+		"chamber":      m.Chamber,
+		"brewerPos":    m.BrewerPos,
+		"cupPresent":   m.CupPresent,
+		"cupVolume":    m.Cup.Volume,
+		"cupCoffee":    m.Cup.Coffee,
+		"cupMin":       m.Cup.MinTemp,
+		"cupMax":       m.Cup.MaxTemp,
+		"cupAvg":       m.Cup.AvgTemp(),
+		"spillWater":   m.SpilledWater,
+		"clock":        int(m.Clock()),
+		"clockOK":      !m.NoRTC,
+		"hung":         b.Hung,
+		"reboots":      b.Reboots,
+		"noWatchdog":   b.NoWatchdog,
+		"eepromWrites": b.E.Writes,
 		"out": map[string]any{
-			"heater":   out.Heater,
-			"grinder":  out.Grinder,
-			"pump":     out.Pump,
-			"valve":    out.BrewValve,
-			"motor":    int(out.BrewerMotor),
+			"heater":   b.W.Commands().Heater,
+			"grinder":  b.W.Commands().Grinder,
+			"pump":     b.W.Commands().Pump,
+			"valve":    b.W.Commands().BrewValve,
+			"motor":    int(b.W.Commands().BrewerMotor),
 			"ready":    out.LedReady,
 			"busy":     out.LedBusy,
 			"error":    out.LedError,
@@ -74,6 +100,7 @@ func state() map[string]any {
 			"beansLow": out.LedBeansLow,
 			"binFull":  out.LedBinFull,
 			"needCup":  out.LedNeedCup,
+			"standby":  out.LedStandby,
 		},
 		"faults": map[string]any{
 			"brewerStuck":  m.Faults.BrewerStuck,
@@ -81,6 +108,30 @@ func state() map[string]any {
 			"heaterDead":   m.Faults.HeaterDead,
 			"sensorOpen":   m.Faults.SensorOpen,
 			"pumpDead":     m.Faults.PumpDead,
+		},
+		"stats": map[string]any{
+			"drinks":    drinks,
+			"total":     int(s.TotalDrinks()),
+			"shots":     int(s.Shots),
+			"pucks":     int(s.Pucks),
+			"waterMl":   float64(s.WaterDeciMl) / 10,
+			"groundG":   float64(s.GroundDeciG) / 10,
+			"heaterSec": int(s.HeaterSec),
+			"pumpSec":   int(s.PumpSec),
+			"shotMin":   float64(s.ShotTimeMin) / 10,
+			"shotAvg":   float64(s.ShotTimeAvg()) / 10,
+			"shotMax":   float64(s.ShotTimeMax) / 10,
+			"tempAvg":   float64(s.ShotTempAvg()) / 10,
+			"boots":     int(s.Boots),
+			"watchdog":  int(s.WatchdogResets),
+			"faults":    faults,
+		},
+		"prefs": map[string]any{
+			"temp":  float64(p.BrewTemp) / 10,
+			"dose":  float64(p.Dose) / 10,
+			"shot":  int(p.ShotScale),
+			"idle":  int(p.IdleOffMin),
+			"slots": slots,
 		},
 	}
 }
@@ -92,38 +143,64 @@ func fn(f func(args []js.Value) any) js.Func {
 func main() {
 	reset()
 	api := map[string]any{
-		"reset": fn(func([]js.Value) any { reset(); return nil }),
-		"run": fn(func(a []js.Value) any {
-			h.Run(uint32(a[0].Int()))
-			return nil
+		"reset":      fn(func([]js.Value) any { reset(); return nil }),
+		"powerCycle": fn(func([]js.Value) any { b.PowerCycle(); return nil }),
+		"run":        fn(func(a []js.Value) any { b.Run(uint32(a[0].Int())); return nil }),
+		"state":      fn(func([]js.Value) any { return js.ValueOf(state()) }),
+		"sample": fn(func([]js.Value) any {
+			cmd := b.W.Commands()
+			return js.ValueOf([]any{b.M.Time, b.M.BoilerTemp, b.M.SensorTemp,
+				float64(b.FW.Ctrl.Setpoint()) / 10, cmd.Pump && cmd.BrewValve, b.FW.Ctrl.Standby()})
 		}),
-		"state": fn(func([]js.Value) any { return js.ValueOf(state()) }),
+		// serialRead returns new output as readable text and as raw protocol.
+		"serialRead": fn(func([]js.Value) any {
+			all := b.Serial.String()
+			if serialN > len(all) {
+				serialN = 0
+			}
+			raw := all[serialN:]
+			serialN = len(all)
+			return js.ValueOf([]any{text.Feed(raw), raw})
+		}),
+		// serial sends a readable command; the reply is already on the
+		// serial stream, so the page picks it up with serialRead.
+		"serial": fn(func(a []js.Value) any {
+			wire, local, err := human.Encode(a[0].String())
+			switch {
+			case err != nil:
+				return "error: " + err.Error()
+			case wire == "":
+				return local
+			}
+			b.Raw(wire)
+			return ""
+		}),
 		"press": fn(func(a []js.Value) any {
-			switch a[0].String() {
-			case "espresso":
-				h.M.Press(sim.ButtonEspresso)
-			case "doppio":
-				h.M.Press(sim.ButtonDoppio)
-			case "cancel":
-				h.M.Press(sim.ButtonCancel)
+			name := a[0].String()
+			if name == "cancel" {
+				b.M.Press(controller.BtnCancel)
+			} else if id, ok := controller.LookupRecipe(name); ok {
+				b.M.Press(controller.RecipeButton(id))
 			}
 			return nil
 		}),
 		"setCup": fn(func(a []js.Value) any {
-			if a[0].Bool() && !h.M.CupPresent && h.M.Cup.Volume > 0 {
-				h.M.PlaceCup() // a fresh cup
+			if a[0].Bool() && !b.M.CupPresent && b.M.Cup.Volume > 0 {
+				b.M.PlaceCup()
 			}
-			h.M.CupPresent = a[0].Bool()
+			b.M.CupPresent = a[0].Bool()
 			return nil
 		}),
-		"newCup":      fn(func([]js.Value) any { h.M.PlaceCup(); return nil }),
-		"refillWater": fn(func([]js.Value) any { h.M.Tank = 1500; return nil }),
-		"drainTank":   fn(func([]js.Value) any { h.M.Tank = 0; return nil }),
-		"refillBeans": fn(func([]js.Value) any { h.M.Hopper = 250; return nil }),
-		"emptyBin":    fn(func([]js.Value) any { h.M.BinPucks = 0; return nil }),
+		"newCup":      fn(func([]js.Value) any { b.M.PlaceCup(); return nil }),
+		"refillWater": fn(func([]js.Value) any { b.M.Tank = 1500; return nil }),
+		"drainTank":   fn(func([]js.Value) any { b.M.Tank = 0; return nil }),
+		"refillBeans": fn(func([]js.Value) any { b.M.Hopper = 250; return nil }),
+		"emptyBin":    fn(func([]js.Value) any { b.M.BinPucks = 0; return nil }),
+		"hang":        fn(func([]js.Value) any { b.Hung = true; return nil }),
+		"setWatchdog": fn(func(a []js.Value) any { b.NoWatchdog = !a[0].Bool(); return nil }),
 		"setFault": fn(func(a []js.Value) any {
 			on := a[1].Bool()
-			f := &h.M.Faults
+			f := &b.M.Faults
 			switch a[0].String() {
 			case "brewerStuck":
 				f.BrewerStuck = on

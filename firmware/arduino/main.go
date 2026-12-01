@@ -13,7 +13,7 @@ package main
 import (
 	"device/avr"
 	"machine"
-	"time"
+	_ "unsafe" // for go:linkname
 
 	"github.com/lmis/coffee-machine/board"
 	"github.com/lmis/coffee-machine/controller"
@@ -218,6 +218,14 @@ func (pins) SetClock(m uint16) bool {
 	return ok
 }
 
+// nanotime is the runtime's monotonic clock, driven by timer 0.
+//
+//go:linkname nanotime runtime.nanotime
+func nanotime() int64
+
+// fw lives in static memory: the firmware never allocates.
+var fw board.Firmware
+
 // serial adapts the UART for console output.
 type serial struct{}
 
@@ -247,15 +255,25 @@ func main() {
 	avr.TWBR.Set(72)
 	avr.TWCR.Set(twEN)
 
-	fw := board.NewFirmware(pins{}, eeprom{}, serial{}, reason)
+	fw.Init(pins{}, eeprom{}, serial{}, reason)
 	startWatchdog()
 
-	start := time.Now()
+	// A millisecond clock built from nanosecond deltas. The time package
+	// (and dividing a 64-bit time by 1e6) would cost ~6 KB of flash.
+	prev := nanotime()
+	var ms, ns uint32
 	for {
 		for machine.Serial.Buffered() > 0 {
 			b, _ := machine.Serial.ReadByte()
 			fw.Input(b)
 		}
-		fw.Poll(uint32(time.Since(start).Milliseconds()))
+		t := nanotime()
+		ns += uint32(t - prev)
+		prev = t
+		for ns >= 1000000 {
+			ns -= 1000000
+			ms++
+		}
+		fw.Poll(ms)
 	}
 }

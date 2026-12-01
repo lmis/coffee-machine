@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/lmis/coffee-machine/board"
+	"github.com/lmis/coffee-machine/board/human"
 	"github.com/lmis/coffee-machine/controller"
 )
 
@@ -167,8 +168,13 @@ type Bench struct {
 }
 
 // NewBench builds a cold machine wired to freshly booted firmware.
-func NewBench() *Bench {
+func NewBench() *Bench { return NewBenchAt(0) }
+
+// NewBenchAt is NewBench with the wall clock reading minute-of-week clock
+// at power-on.
+func NewBenchAt(clock uint16) *Bench {
 	b := &Bench{M: New(), E: NewEEPROM()}
+	b.M.WallStart = clock
 	b.W = &Wiring{M: b.M, now: &b.Now}
 	b.boot(controller.BootPowerOn)
 	return b
@@ -188,8 +194,8 @@ func (b *Bench) PowerCycle() {
 	b.boot(controller.BootPowerOn)
 }
 
-// Type sends a line to the serial console and returns what it printed.
-func (b *Bench) Type(line string) string {
+// Raw sends a protocol line to the serial port and returns the raw reply.
+func (b *Bench) Raw(line string) string {
 	start := b.Serial.Len()
 	for i := 0; i < len(line); i++ {
 		b.FW.Input(line[i])
@@ -197,6 +203,22 @@ func (b *Bench) Type(line string) string {
 	b.FW.Input('\n')
 	return b.Serial.String()[start:]
 }
+
+// Type sends a readable command, translated by package human, and returns
+// the readable reply, as a person at a terminal would see it.
+func (b *Bench) Type(cmd string) string {
+	wire, local, err := human.Encode(cmd)
+	if err != nil {
+		return "error: " + err.Error() + "\n"
+	}
+	if wire == "" {
+		return local + "\n"
+	}
+	return human.Decode(b.Raw(wire))
+}
+
+// Text is everything the firmware printed, translated to readable text.
+func (b *Bench) Text() string { return human.Decode(b.Serial.String()) }
 
 // Step advances 1 ms.
 func (b *Bench) Step() {

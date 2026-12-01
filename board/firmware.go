@@ -74,9 +74,10 @@ type Firmware struct {
 	In   controller.Readings
 	Out  controller.Commands
 
+	ctrl    controller.Controller
 	store   EEPROM
-	stats   *StatsStore
-	faults  *FaultLog
+	stats   StatsStore
+	faults  FaultLog
 	console Console
 
 	flow      FlowMeter
@@ -88,21 +89,29 @@ type Firmware struct {
 	logSeq    uint32
 }
 
-// NewFirmware boots the firmware: every output off, settings and counters
-// loaded from EEPROM, boot reason recorded.
+// NewFirmware allocates and boots firmware (for the desktop; the Arduino
+// uses Init on a static variable).
 func NewFirmware(p Pins, e EEPROM, out Writer, reason controller.BootReason) *Firmware {
-	f := &Firmware{Pins: p, store: e, flow: FlowMeter{PulsesPerLitre: FlowPulsesPerLitre}}
-	f.allOff()
-	prefs, _ := LoadPrefs(e)
-	f.Ctrl = controller.New(controller.DefaultConfig, prefs)
-	var s controller.Stats
-	f.stats, s = LoadStats(e)
-	f.Ctrl.SetStats(s)
-	f.faults = OpenFaultLog(e)
-	f.console = Console{fw: f, out: out, Stream: true}
-	f.Ctrl.Boot(reason)
-	f.In.Clock, f.In.ClockOK = p.Clock()
+	f := &Firmware{}
+	f.Init(p, e, out, reason)
 	return f
+}
+
+// Init boots the firmware in place: every output off, settings and
+// counters loaded from EEPROM, boot reason recorded.
+func (f *Firmware) Init(p Pins, e EEPROM, out Writer, reason controller.BootReason) {
+	*f = Firmware{Pins: p, store: e, flow: FlowMeter{PulsesPerLitre: FlowPulsesPerLitre}}
+	f.allOff()
+	f.Ctrl = &f.ctrl
+	var prefs controller.Prefs
+	LoadPrefs(e, &prefs)
+	f.ctrl.Init(&controller.DefaultConfig, &prefs)
+	f.stats.e = e
+	f.stats.Load(f.ctrl.Stats())
+	f.faults.Open(e)
+	f.console = Console{fw: f, out: out, Stream: true}
+	f.ctrl.Boot(reason)
+	f.In.Clock, f.In.ClockOK = p.Clock()
 }
 
 func (f *Firmware) allOff() {
@@ -116,7 +125,7 @@ func (f *Firmware) allOff() {
 func (f *Firmware) Input(b byte) { f.console.Input(b) }
 
 // FaultLog gives access to the persisted fault log.
-func (f *Firmware) FaultLog() *FaultLog { return f.faults }
+func (f *Firmware) FaultLog() *FaultLog { return &f.faults }
 
 // Poll must be called as often as possible (at least every millisecond)
 // with a free-running millisecond clock. It reports whether the

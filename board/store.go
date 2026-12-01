@@ -30,6 +30,7 @@ const (
 	headerSize = 5
 )
 
+//go:noinline
 func crc8(crc, b byte) byte {
 	crc ^= b
 	for i := 0; i < 8; i++ {
@@ -49,14 +50,21 @@ type recWriter struct {
 	crc  byte
 }
 
+//go:noinline
 func (w *recWriter) raw(b byte) {
 	if w.e.Load(w.addr) != b {
 		w.e.Store(w.addr, b)
 	}
 	w.addr++
 }
-func (w *recWriter) u8(b byte)    { w.crc = crc8(w.crc, b); w.raw(b) }
+
+//go:noinline
+func (w *recWriter) u8(b byte) { w.crc = crc8(w.crc, b); w.raw(b) }
+
+//go:noinline
 func (w *recWriter) u16(v uint16) { w.u8(byte(v)); w.u8(byte(v >> 8)) }
+
+//go:noinline
 func (w *recWriter) u32(v uint32) { w.u16(uint16(v)); w.u16(uint16(v >> 16)) }
 
 // recReader is the matching reader.
@@ -66,13 +74,18 @@ type recReader struct {
 	crc  byte
 }
 
+//go:noinline
 func (r *recReader) u8() byte {
 	b := r.e.Load(r.addr)
 	r.addr++
 	r.crc = crc8(r.crc, b)
 	return b
 }
+
+//go:noinline
 func (r *recReader) u16() uint16 { return uint16(r.u8()) | uint16(r.u8())<<8 }
+
+//go:noinline
 func (r *recReader) u32() uint32 { return uint32(r.u16()) | uint32(r.u16())<<16 }
 
 // header writes or checks a record header; it returns the sequence number.
@@ -119,12 +132,13 @@ func SavePrefs(e EEPROM, p *controller.Prefs) {
 	w.raw(w.crc)
 }
 
-// LoadPrefs reads the preferences; ok is false if none are stored or they
-// are corrupt, in which case p holds the defaults.
-func LoadPrefs(e EEPROM) (p controller.Prefs, ok bool) {
+// LoadPrefs reads the preferences into p; ok is false if none are stored
+// or they are corrupt, in which case p holds the defaults.
+func LoadPrefs(e EEPROM, p *controller.Prefs) (ok bool) {
 	r := recReader{e: e, addr: addrPrefs}
 	if _, ok := r.header(kindPrefs, prefsLen); !ok {
-		return controller.DefaultPrefs, false
+		*p = controller.DefaultPrefs
+		return false
 	}
 	p.BrewTemp = int32(int16(r.u16()))
 	p.Dose = int32(int16(r.u16()))
@@ -136,10 +150,11 @@ func LoadPrefs(e EEPROM) (p controller.Prefs, ok bool) {
 		p.Slots[i].To = r.u16()
 	}
 	if !r.crcOK() {
-		return controller.DefaultPrefs, false
+		*p = controller.DefaultPrefs
+		return false
 	}
 	p.Validate()
-	return p, true
+	return true
 }
 
 // ---- Stats ----
@@ -206,21 +221,28 @@ type StatsStore struct {
 	seq uint16
 }
 
-// LoadStats reads the newest valid copy of the counters.
-func LoadStats(e EEPROM) (*StatsStore, controller.Stats) {
-	var a, b controller.Stats
-	sa, okA := loadStatsAt(e, addrStatsA, &a)
-	sb, okB := loadStatsAt(e, addrStatsB, &b)
-	st := &StatsStore{e: e}
+// Load reads the newest valid copy of the counters into s (zero if none).
+// It reads each slot twice rather than holding two copies in RAM.
+func (st *StatsStore) Load(s *controller.Stats) {
+	sa, okA := loadStatsAt(st.e, addrStatsA, s)
+	sb, okB := loadStatsAt(st.e, addrStatsB, s)
 	switch {
 	case okA && (!okB || int16(sa-sb) > 0):
 		st.seq = sa
-		return st, a
+		loadStatsAt(st.e, addrStatsA, s)
 	case okB:
-		st.seq = sb
-		return st, b
+		st.seq = sb // already in s
+	default:
+		*s = controller.Stats{}
 	}
-	return st, controller.Stats{}
+}
+
+// LoadStats is a convenience for tests and tools.
+func LoadStats(e EEPROM) (*StatsStore, controller.Stats) {
+	st := &StatsStore{e: e}
+	var s controller.Stats
+	st.Load(&s)
+	return st, s
 }
 
 // Save writes the counters to the older slot.
@@ -255,14 +277,20 @@ type FaultLog struct {
 
 // OpenFaultLog finds where the ring left off.
 func OpenFaultLog(e EEPROM) *FaultLog {
-	l := &FaultLog{e: e}
+	l := &FaultLog{}
+	l.Open(e)
+	return l
+}
+
+// Open finds where the ring left off, in place.
+func (l *FaultLog) Open(e EEPROM) {
+	*l = FaultLog{e: e}
 	for i := uint16(0); i < faultSlots; i++ {
-		f := l.slot(i)
-		if f.Seq != 0xffff && f.Seq >= l.next {
-			l.next = f.Seq + 1
+		r := recReader{e: e, addr: addrFaults + i*faultSize}
+		if seq := r.u16(); seq != 0xffff && seq >= l.next {
+			l.next = seq + 1
 		}
 	}
-	return l
 }
 
 func (l *FaultLog) slot(i uint16) FaultEntry {
@@ -284,15 +312,28 @@ func (l *FaultLog) Append(boot, clock uint16, code controller.EventCode, a uint8
 	l.next++
 }
 
-// Each calls f for every stored entry, oldest first.
-func (l *FaultLog) Each(f func(FaultEntry)) {
-	start := uint16(0)
+// First and End bound the sequence numbers that may still be stored;
+// read them with Get.
+func (l *FaultLog) First() uint16 {
 	if l.next > faultSlots {
-		start = l.next - faultSlots
+		return l.next - faultSlots
 	}
-	for s := start; s < l.next; s++ {
-		e := l.slot(s % faultSlots)
-		if e.Seq == s {
+	return 0
+}
+
+// End is one past the newest entry.
+func (l *FaultLog) End() uint16 { return l.next }
+
+// Get returns entry seq if it is still stored.
+func (l *FaultLog) Get(seq uint16) (FaultEntry, bool) {
+	e := l.slot(seq % faultSlots)
+	return e, e.Seq == seq
+}
+
+// Each calls f for every stored entry, oldest first (desktop convenience).
+func (l *FaultLog) Each(f func(FaultEntry)) {
+	for s := l.First(); s < l.End(); s++ {
+		if e, ok := l.Get(s); ok {
 			f(e)
 		}
 	}

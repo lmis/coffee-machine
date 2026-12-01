@@ -106,22 +106,25 @@ func Build(id RecipeID, p *Prefs, r *Recipe) {
 	*r = Recipe{ID: id}
 	def := &Recipes[id]
 	n := 0
-	add := func(op Op, arg int32) {
-		if n < MaxSteps-1 { // always leave room for OpEnd
-			r.Steps[n] = Step{op, arg}
-			n++
-		}
-	}
 	shot := def.Shot * p.ShotScale / 100
 	for i := uint8(0); i < def.Pucks; i++ {
-		add(OpHeat, p.BrewTemp)
-		add(OpGrind, p.Dose)
-		add(OpTamp, 0)
-		add(OpExtract, shot)
-		add(OpEject, 0)
+		n = r.add(n, OpHeat, p.BrewTemp)
+		n = r.add(n, OpGrind, p.Dose)
+		n = r.add(n, OpTamp, 0)
+		n = r.add(n, OpExtract, shot)
+		n = r.add(n, OpEject, 0)
 	}
 	if def.Water > 0 {
-		add(OpHeat, p.BrewTemp)
-		add(OpHotWater, def.Water)
+		n = r.add(n, OpHeat, p.BrewTemp)
+		r.add(n, OpHotWater, def.Water)
 	}
+}
+
+// add appends a step, always leaving room for the OpEnd terminator.
+func (r *Recipe) add(n int, op Op, arg int32) int {
+	if n < MaxSteps-1 {
+		r.Steps[n] = Step{op, arg}
+		n++
+	}
+	return n
 }

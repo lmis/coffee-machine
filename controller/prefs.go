@@ -47,32 +47,38 @@ var DefaultPrefs = Prefs{
 	IdleOffMin: 30,
 }
 
-func clamp(v, lo, hi int32) int32 {
-	if v < lo {
-		return lo
+//go:noinline
+func clamp(v *int32, lo, hi int32) bool {
+	switch {
+	case *v < lo:
+		*v = lo
+	case *v > hi:
+		*v = hi
+	default:
+		return false
 	}
-	if v > hi {
-		return hi
-	}
-	return v
+	return true
 }
 
 // Validate forces every field into its legal range. It reports whether
 // anything had to be changed.
 func (p *Prefs) Validate() bool {
-	before := *p
-	p.BrewTemp = clamp(p.BrewTemp, MinBrewTemp, MaxBrewTemp)
-	p.Dose = clamp(p.Dose, MinDose, MaxDose)
-	p.ShotScale = clamp(p.ShotScale, MinShotScale, MaxShotScale)
-	p.IdleOffMin = clamp(p.IdleOffMin, 0, MaxIdleOffMin)
+	changed := clamp(&p.BrewTemp, MinBrewTemp, MaxBrewTemp)
+	changed = clamp(&p.Dose, MinDose, MaxDose) || changed
+	changed = clamp(&p.ShotScale, MinShotScale, MaxShotScale) || changed
+	changed = clamp(&p.IdleOffMin, 0, MaxIdleOffMin) || changed
 	for i := range p.Slots {
 		s := &p.Slots[i]
-		s.Days &= 0x7f
-		if s.From >= MinutesPerDay || s.To > MinutesPerDay || s.From >= s.To {
+		if s.Days&0x80 != 0 {
+			s.Days &= 0x7f
+			changed = true
+		}
+		if s.Days != 0 && (s.From >= MinutesPerDay || s.To > MinutesPerDay || s.From >= s.To) {
 			*s = Slot{}
+			changed = true
 		}
 	}
-	return *p != before
+	return changed
 }
 
 // covers reports whether the slot is active at minute-of-week m.

@@ -29,7 +29,7 @@ jobs:
           tinygo-version: "0.37.0"
       - run: sudo apt-get update && sudo apt-get install -y gcc-avr avr-libc
       - name: Build for Arduino Uno
-        run: tinygo build -target=arduino -size=short -o coffee-machine.hex ./firmware/arduino
+        run: tinygo build -target=arduino -gc=none -size=short -o coffee-machine.hex ./firmware/arduino
       - uses: actions/upload-artifact@v4
         with:
           name: coffee-machine-uno
