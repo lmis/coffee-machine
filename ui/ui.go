@@ -6,28 +6,21 @@
 //
 // It knows nothing about pins: feed it the bytes the machine sends, give
 // it touches in screen coordinates, send the commands it returns, and let
-// it draw on any drivers.Displayer with FillRectangle.
+// it draw into a gfx.Frame, which the board then sends to the panel.
 package ui
 
 import (
-	"image/color"
 	"strconv"
 	"strings"
 
 	"github.com/lmis/coffee-machine/controller"
-	"tinygo.org/x/drivers"
+	"github.com/lmis/coffee-machine/ui/gfx"
 )
-
-// Canvas is a display the UI can draw on. *ili9341.Device implements it.
-type Canvas interface {
-	drivers.Displayer
-	FillRectangle(x, y, width, height int16, c color.RGBA) error
-}
 
 // Screen size.
 const (
-	W = 320
-	H = 240
+	W = gfx.W
+	H = gfx.H
 )
 
 // Machine is what the UI knows about the coffee machine, parsed from the
@@ -90,6 +83,7 @@ type UI struct {
 	recipe   controller.Recipe // the drink being made, rebuilt locally from prefs
 	stepIdx  int
 	toast    string
+	toastBad bool
 	toastEnd uint32
 }
 
@@ -200,13 +194,14 @@ func (u *UI) line(l string) {
 			u.dirty = true
 		}
 		if m.Recipe != before.Recipe && m.Recipe != 255 && m.Recipe < int(controller.NumRecipes) {
-			controller.Build(controller.RecipeID(m.Recipe), &m.Prefs, &u.recipe)
+			u.build()
 			u.stepIdx = -1
 		}
 	case "P":
 		if len(n) >= 4 {
 			m.Prefs.BrewTemp, m.Prefs.Dose, m.Prefs.ShotScale, m.Prefs.IdleOffMin = int32(n[0]), int32(n[1]), int32(n[2]), int32(n[3])
 			m.PrefsOK = true
+			u.build() // the drink being made may predate the settings arriving
 		}
 	case "PS":
 		if len(n) >= 4 && n[0] >= 1 && n[0] <= controller.NumSlots {
@@ -248,27 +243,44 @@ func (u *UI) event(code controller.EventCode, a, b int) {
 	switch code {
 	case controller.EvOrder:
 		if a < int(controller.NumRecipes) {
-			controller.Build(controller.RecipeID(a), &u.M.Prefs, &u.recipe)
 			u.M.Recipe = a
+			u.build()
 		}
 		u.stepIdx = -1
 		u.scr = scrHome
 	case controller.EvStep:
 		u.stepIdx++
 	case controller.EvDone:
-		u.toast = controller.RecipeID(a).String() + " ready  " + deci(b) + " ml"
+		u.toast = drinkName(controller.RecipeID(a)) + " ready · " + strconv.Itoa(b/10) + " ml"
+		u.toastBad = false
 		u.toastEnd = u.now + 8000
 		u.send("t")
 	case controller.EvAbort, controller.EvHalt:
-		u.toast = "stopped: " + controller.Fault(a).String()
+		u.toast = "Stopped: " + controller.Fault(a).String()
+		u.toastBad = true
 		u.toastEnd = u.now + 8000
 	case controller.EvRefused:
-		u.toast = "can't: " + controller.Fault(a).String()
+		u.toast = "Can't brew: " + controller.Fault(a).String()
+		u.toastBad = true
 		u.toastEnd = u.now + 6000
 	case controller.EvPrefs:
 		u.send("p")
 	}
 	u.send("s")
+}
+
+// build recreates the steps of the drink being made, as the machine does,
+// so the screen can show progress. Until the machine's settings arrive it
+// assumes the defaults.
+func (u *UI) build() {
+	if u.M.Recipe < 0 || u.M.Recipe >= int(controller.NumRecipes) {
+		return
+	}
+	p := &u.M.Prefs
+	if !u.M.PrefsOK {
+		p = &controller.DefaultPrefs
+	}
+	controller.Build(controller.RecipeID(u.M.Recipe), p, &u.recipe)
 }
 
 func (u *UI) brewing() bool {

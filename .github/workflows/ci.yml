@@ -14,6 +14,8 @@ jobs:
           go-version: "1.24"
       - run: go vet ./...
       - run: go test ./...
+      - name: Generated touchscreen assets are up to date
+        run: go run ./cmd/fontgen && git diff --exit-code ui/gfx
       - run: go run ./cmd/coffeesim
       - run: GOOS=js GOARCH=wasm go vet ./cmd/websim && web/build.sh
 
@@ -30,7 +32,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-avr avr-libc
       - name: Build for Arduino Uno
         run: tinygo build -target=arduino -gc=none -size=short -o coffee-machine.hex ./firmware/arduino
+      - name: Build touchscreen for Raspberry Pi Pico
+        run: tinygo build -target=pico -size=short -o touchscreen.uf2 ./firmware/touch-pico
       - uses: actions/upload-artifact@v4
         with:
           name: coffee-machine-uno
-          path: coffee-machine.hex
+          path: |
+            coffee-machine.hex
+            touchscreen.uf2

@@ -8,9 +8,15 @@ lungo, americano and hot water, made to your settings. It has a weekly
 warm-up schedule, standby, an event log, lifetime stats, and a hardware
 watchdog that recovers from crashes.
 
+It has a 2.8″ touchscreen, run by a Raspberry Pi Pico that talks to the
+Uno over serial.
+
+![The touchscreen](docs/screens/touch-1-home-heating.png)
 ![The browser test bench making a doppio](docs/screens/01-doppio-brewing.png)
 
 **Uno budget:** 26.6 KB of 32 KB flash, 1.1 KB of 2 KB RAM, no heap.
+**Pico budget:** 126 KB of 2 MB flash, 167 KB of 264 KB RAM, including the
+150 KB frame buffer.
 
 ## Run it
 
@@ -19,11 +25,13 @@ go test ./...                               # 60+ tests, about 2 s
 go run ./cmd/coffeesim -drink americano     # watch a drink in the terminal
 web/build.sh && python3 -m http.server -d web 8000   # browser test bench
 tinygo flash -target=arduino -gc=none ./firmware/arduino
+tinygo flash -target=pico ./firmware/touch-pico
 go run ./cmd/coffeeterm -port /dev/ttyACM0  # talk to a real machine
+go run ./cmd/fontgen                        # regenerate touchscreen fonts and icons
 ```
 
-CI runs the tests and builds `coffee-machine.hex` for the Uno with TinyGo on
-every push.
+CI runs the tests, builds both firmwares with TinyGo on every push, and
+checks that the generated touchscreen assets are up to date.
 
 ## Layout
 
@@ -36,7 +44,56 @@ every push.
 | `sim` | desktop | Physics of boiler, pump, grinder, brewer, cup; fault injection; `Harness` (controller only) and `Bench` (whole firmware on simulated pins, EEPROM, clock and watchdog). |
 | `cmd/coffeesim` | desktop | Terminal simulator. |
 | `cmd/coffeeterm` | desktop | Serial terminal for a real machine. |
-| `cmd/websim`, `web/` | browser | The test bench page: firmware + physics compiled to WebAssembly. |
+| `ui` | Pico, browser | The touchscreen app: parses the protocol, lays out screens, turns taps into commands. |
+| `ui/gfx` | Pico, browser | Anti-aliased renderer into a 320×240 RGB565 frame: hairline outlines, rounded shapes, rings, dithered backdrops, 4-bit alpha text and icons. |
+| `firmware/touch-pico` | Pico | Display (ILI9341 over SPI), touch (XPT2046) and UART wiring; sends only changed rows to the panel. |
+| `cmd/fontgen` | desktop | Pre-renders the Go fonts and the line icons (signed distance functions) into `ui/gfx/assets.bin`. |
+| `cmd/websim`, `web/` | browser | The test bench page: firmware, touchscreen and physics compiled to WebAssembly. |
+
+## Touchscreen
+
+A second board keeps the safety-critical Uno small and unchanged. A
+Raspberry Pi Pico drives a 2.8″ 320×240 ILI9341 display with an XPT2046
+resistive touch panel (about $15 together). It talks to the Uno over the
+same serial protocol as the console: it polls status twice a second, reads
+the streamed events, and sends a command for each tap.
+
+The design is meant to read like an instrument panel, not a kiosk:
+near-black neutral surfaces, 1 px hairline borders, thin line icons, a
+regular-weight display face, and a single brass accent for the selected
+drink, the progress ring and switches. Status colours appear only on small
+dots and outlines.
+
+Rendering happens in RAM on the Pico. Text is anti-aliased from glyphs
+pre-rendered out of the Go fonts, and icons are drawn at build time from
+signed distance functions. The backdrop is dithered against 16-bit banding,
+and only rows that changed are sent over SPI.
+
+| | |
+|---|---|
+| ![Home](docs/screens/touch-1-home-heating.png) | ![Brewing](docs/screens/touch-2-brewing.png) |
+| ![Done](docs/screens/touch-3-doppio-ready.png) | ![Needs a cup](docs/screens/touch-4-place-cup.png) |
+| ![Settings](docs/screens/touch-5-settings.png) | ![Standby](docs/screens/touch-6-standby.png) |
+| ![Stats](docs/screens/touch-7-stats.png) | ![Type and icons](docs/screens/touch-specimen.png) |
+
+`sim.Panel` connects the same UI code to the simulated Uno's serial port.
+The tests tap real screen coordinates and check what the machine does, and
+the web bench shows the screen live and clickable.
+
+Wiring (Pico):
+
+| Pico | Connection |
+|---|---|
+| GP18 / GP19 / GP16 | SPI0 SCK / MOSI / MISO to the display |
+| GP17 / GP20 / GP21 / GP22 | display CS / DC / RESET / backlight |
+| GP10 – GP14 | touch CLK / CS / DIN / DOUT / IRQ |
+| GP8 (TX) | Uno D0 (RX) |
+| GP9 (RX) | Uno D1 (TX) through a 1 kΩ / 2 kΩ divider (5 V to 3.3 V) |
+| VSYS / GND | Uno 5 V / GND |
+
+Touch calibration constants are at the top of
+`firmware/touch-pico/main.go`; the Pico prints raw touch readings on its USB
+serial port to help adjust them.
 
 ## Drinks
 
@@ -181,4 +238,5 @@ terminal: doppio brewing and done, americano, settings and the console,
 custom doppio, stats and the fault log, overnight standby and the scheduled
 wake-up, firmware crash and watchdog recovery, runaway heating without a
 watchdog, a phone-width abort when the tank runs dry, the Uno build fitting
-its memory, the test run, and the terminal simulator.
+its memory, the test run, the terminal simulator, and the touchscreen on
+its own and inside the web bench.

@@ -18,6 +18,7 @@ var (
 	panel   *sim.Panel
 	serialN int          // bytes of serial output already handed to the page
 	text    human.Stream // translates the machine's compact protocol
+	rgba    = make([]byte, 320*240*4)
 )
 
 func reset() {
@@ -151,7 +152,8 @@ func main() {
 		// screen copies the touchscreen into a Uint8Array (RGBA 320×240)
 		// and reports which screen is showing.
 		"screen": fn(func(a []js.Value) any {
-			js.CopyBytesToJS(a[0], panel.FB.Pix)
+			panel.FB.RGBA(rgba)
+			js.CopyBytesToJS(a[0], rgba)
 			return panel.U.Screen()
 		}),
 		"touch": fn(func(a []js.Value) any {

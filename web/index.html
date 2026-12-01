@@ -160,8 +160,8 @@ canvas { width: 100%; height: 170px; display: block; }
 .termin input { flex: 1; min-width: 0; font: 13px var(--mono); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .clockline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-family: var(--mono); }
 .touch { display: grid; gap: 8px; }
-.tscreen { display: block; width: 100%; max-width: 480px; aspect-ratio: 4 / 3; height: auto; margin: 0 auto;
-  border: 10px solid #0d0b0a; border-radius: 10px; background: #1b1512; cursor: pointer; touch-action: manipulation; box-sizing: content-box; }
+.bezel { background: #0d0b0a; padding: 10px; border-radius: 14px; max-width: 500px; width: 100%; margin: 0 auto; box-sizing: border-box; box-shadow: 0 6px 18px #0004; }
+.tscreen { display: block; width: 100%; aspect-ratio: 4 / 3; height: auto; border-radius: 4px; background: #1b1512; cursor: pointer; touch-action: manipulation; }
 .touch .foot { margin: 0; text-align: center; }
 .err { border: 1px solid var(--bad); color: var(--bad); border-radius: 10px; padding: 12px; }
 .foot { color: var(--muted); font-size: 12px; }
@@ -294,7 +294,7 @@ canvas { width: 100%; height: 170px; display: block; }
     <div class="panel">
       <section class="card touch" aria-label="Touchscreen">
         <p class="label">Touchscreen · Raspberry Pi Pico + 2.8″ ILI9341, talking to the Uno over serial</p>
-        <canvas class="tscreen" id="tscreen" width="320" height="240" aria-label="Touchscreen: tap to use"></canvas>
+        <div class="bezel"><canvas class="tscreen" id="tscreen" width="320" height="240" aria-label="Touchscreen: tap to use"></canvas></div>
         <p class="foot">Tap it. Same Go code as the Pico firmware, drawing into a framebuffer.</p>
       </section>
       <section class="card" aria-label="Front panel">

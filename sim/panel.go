@@ -2,6 +2,7 @@ package sim
 
 import (
 	"github.com/lmis/coffee-machine/ui"
+	"github.com/lmis/coffee-machine/ui/gfx"
 )
 
 // Panel is the touchscreen board (ui.UI on a Raspberry Pi Pico) wired to
@@ -10,7 +11,7 @@ import (
 type Panel struct {
 	B      *Bench
 	U      *ui.UI
-	FB     *ui.Framebuffer
+	FB     *gfx.Frame
 	cursor int
 
 	// Replies lists the byte ranges of Bench.Serial that answer the
@@ -21,7 +22,7 @@ type Panel struct {
 
 // NewPanel attaches a touchscreen to a bench.
 func NewPanel(b *Bench) *Panel {
-	return &Panel{B: b, U: ui.New(), FB: ui.NewFramebuffer()}
+	return &Panel{B: b, U: ui.New(), FB: &gfx.Frame{}}
 }
 
 // Sync exchanges serial traffic and redraws if needed. Call it every few

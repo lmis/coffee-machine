@@ -34,7 +34,8 @@ func snap(t *testing.T, p *Panel, name string) {
 		return
 	}
 	p.Sync()
-	src := p.FB.Image()
+	src := image.NewRGBA(image.Rect(0, 0, 320, 240))
+	p.FB.RGBA(src.Pix)
 	dst := image.NewRGBA(image.Rect(0, 0, 640, 480))
 	for y := 0; y < 480; y++ {
 		for x := 0; x < 640; x++ {

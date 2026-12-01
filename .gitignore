@@ -3,3 +3,4 @@
 /coffeesim
 web/coffee.wasm
 web/wasm_exec.js
+*.uf2

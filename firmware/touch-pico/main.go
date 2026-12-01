@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lmis/coffee-machine/ui"
+	"github.com/lmis/coffee-machine/ui/gfx"
 	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/ili9341"
 	"tinygo.org/x/drivers/xpt2046"
@@ -43,6 +44,9 @@ func scale(v, lo, hi, size int) int {
 	return p
 }
 
+// fb is the 150 KB frame buffer, in static RAM.
+var fb gfx.Frame
+
 func main() {
 	machine.SPI0.Configure(machine.SPIConfig{
 		Frequency: 40000000,
@@ -65,6 +69,7 @@ func main() {
 	uart.Configure(machine.UARTConfig{BaudRate: 9600, TX: machine.GP8, RX: machine.GP9})
 
 	u := ui.New()
+	frame := &fb
 	start := time.Now()
 	var buf [64]byte
 	wasTouched := false
@@ -112,7 +117,12 @@ func main() {
 		}
 		wasTouched = touched
 
-		u.Draw(display)
+		// Render into RAM, then send only the rows that changed.
+		if u.Draw(frame) {
+			frame.Changed(func(y0, y1 int) {
+				display.DrawRGBBitmap(0, int16(y0), frame.Pix[y0*ui.W:y1*ui.W], ui.W, int16(y1-y0))
+			})
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
 }

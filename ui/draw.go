@@ -1,183 +1,206 @@
 package ui
 
 import (
-	"image/color"
 	"strconv"
 
 	"github.com/lmis/coffee-machine/controller"
-	"tinygo.org/x/tinyfont"
-	"tinygo.org/x/tinyfont/freesans"
+	g "github.com/lmis/coffee-machine/ui/gfx"
 )
 
-// Palette: dark roast background, crema accent.
+// Design: an instrument panel, not a kiosk. Neutral near-black, flat
+// surfaces with hairline borders, thin line icons, one restrained brass
+// accent, status colours only on small dots and outlines.
 var (
-	cBg     = color.RGBA{0x1b, 0x15, 0x12, 0xff}
-	cPanel  = color.RGBA{0x2c, 0x23, 0x1e, 0xff}
-	cPanel2 = color.RGBA{0x3a, 0x2e, 0x27, 0xff}
-	cText   = color.RGBA{0xf3, 0xe9, 0xdc, 0xff}
-	cMuted  = color.RGBA{0xa8, 0x99, 0x8a, 0xff}
-	cCrema  = color.RGBA{0xd9, 0xa4, 0x5b, 0xff}
-	cOK     = color.RGBA{0x5c, 0xc2, 0x8a, 0xff}
-	cWarn   = color.RGBA{0xf0, 0xae, 0x2c, 0xff}
-	cBad    = color.RGBA{0xf0, 0x55, 0x55, 0xff}
-	cWater  = color.RGBA{0x58, 0xa6, 0xea, 0xff}
-	cDark   = color.RGBA{0x12, 0x0e, 0x0c, 0xff}
+	cBg      = g.Hex(0x0f0f10)
+	cSurface = g.Hex(0x19191b)
+	cHair    = g.Hex(0x2c2b2a)
+	cHair2   = g.Hex(0x403e3b)
+	cText    = g.Hex(0xf3f0eb)
+	cText2   = g.Hex(0x9b968f)
+	cText3   = g.Hex(0x5f5b56)
+	cAccent  = g.Hex(0xc9a27e)
+	cOK      = g.Hex(0x86c29b)
+	cWarn    = g.Hex(0xd6b06a)
+	cBad     = g.Hex(0xe07a6c)
 )
 
-var (
-	fSmall = &freesans.Regular9pt7b
-	fBold  = &freesans.Bold9pt7b
-	fMid   = &freesans.Bold12pt7b
-	fBig   = &freesans.Bold18pt7b
-)
-
-// Draw redraws the screen if anything changed. It reports whether it drew.
-func (u *UI) Draw(c Canvas) bool {
+// Draw renders the current screen into f if anything changed. It reports
+// whether it drew; push f to the panel (f.Changed) when it did.
+func (u *UI) Draw(f *g.Frame) bool {
 	if !u.dirty {
 		return false
 	}
 	u.dirty = false
 	u.buttons = u.buttons[:0]
-	c.FillRectangle(0, 0, W, H, cBg)
-	u.header(c)
+	f.Fill(0, 0, W, H, cBg)
+	u.header(f)
 	switch {
 	case !u.M.Known:
-		center(c, fMid, 0, 120, W, "Connecting...", cMuted)
+		f.Icon(&g.IconCup, 128, 72, cText3)
+		f.Center(&g.Body, 0, 160, W, "Connecting to the machine…", cText2)
 	case u.scr == scrSettings:
-		u.settings(c)
+		u.settings(f)
 	case u.scr == scrStats:
-		u.stats(c)
+		u.stats(f)
 	case u.brewing():
-		u.brewScreen(c)
+		u.brewScreen(f)
 	default:
-		u.home(c)
+		u.home(f)
 	}
-	c.Display()
 	return true
 }
 
-func text(c Canvas, f tinyfont.Fonter, x, y int16, s string, col color.RGBA) {
-	tinyfont.WriteLine(c, f, x, y, s, col)
+func (u *UI) addButton(x, y, w, h int, do func()) {
+	u.buttons = append(u.buttons, button{int16(x), int16(y), int16(w), int16(h), do})
 }
 
-func width(f tinyfont.Fonter, s string) int16 {
-	_, w := tinyfont.LineWidth(f, s)
-	return int16(w)
-}
-
-// center writes s centred horizontally in [x, x+w) with baseline y.
-func center(c Canvas, f tinyfont.Fonter, x, y, w int16, s string, col color.RGBA) {
-	text(c, f, x+(w-width(f, s))/2, y, s, col)
-}
-
-func (u *UI) addButton(x, y, w, h int16, do func()) {
-	u.buttons = append(u.buttons, button{x, y, w, h, do})
-}
-
-// btn draws a labelled button and registers its action.
-func (u *UI) btn(c Canvas, x, y, w, h int16, label string, bg, fg color.RGBA, do func()) {
-	c.FillRectangle(x, y, w, h, bg)
-	c.FillRectangle(x, y+h-3, w, 3, cDark) // a little depth
-	center(c, fBold, x, y+h/2+5, w, label, fg)
+// outlined draws a hairline pill button and registers it.
+func (u *UI) outlined(f *g.Frame, x, y, w, h int, label string, edge, fg g.Color, do func()) {
+	f.Round(x, y, w, h, h/2, cSurface, cSurface, 255)
+	f.Outline(x, y, w, h, h/2, 1, edge)
+	f.Center(&g.Medium, x, y+h/2+5, w, label, fg)
 	u.addButton(x, y, w, h, do)
 }
 
-// ---- header: state, temperature, clock ----
+// ---- header ----
 
-func (u *UI) header(c Canvas) {
+func (u *UI) status() (string, g.Color) {
 	m := &u.M
-	c.FillRectangle(0, 0, W, 30, cPanel)
-	label, col := "READY", cOK
 	switch {
 	case !m.Known:
-		label, col = "...", cMuted
+		return "Connecting", cText3
 	case m.Mode == controller.ModeHalted:
-		label, col = "HALTED", cBad
+		return "Halted", cBad
 	case m.Standby:
-		label, col = "STANDBY", cMuted
-	case u.brewing():
-		label, col = "BREWING", cWarn
-	case m.Temp < m.Setpoint-10:
-		label, col = "HEATING", cWarn
+		return "Standby", cText3
+	case m.Mode == controller.ModeCleanup:
+		return "Cleaning", cWarn
+	case m.Mode == controller.ModeBrewing:
+		return "Brewing", cAccent
 	case m.WaterLow || m.BeansLow || m.BinFull:
-		label, col = "CHECK", cBad
+		return "Needs attention", cBad
+	case m.Temp < m.Setpoint-10:
+		return "Heating", cWarn
 	}
-	c.FillRectangle(8, 10, 10, 10, col)
-	text(c, fBold, 24, 21, label, col)
-	if m.Known {
-		t := deci(m.Temp) + " C"
-		text(c, fSmall, 140, 21, t, cText)
-	}
+	return "Ready", cOK
+}
+
+func (u *UI) header(f *g.Frame) {
+	m := &u.M
+	label, col := u.status()
+	f.Circle(16, 17, 3.5, col)
+	f.Text(&g.Medium, 26, 22, label, cText)
+	right := W - 12
 	if ct := clockText(m.Clock); ct != "" {
-		text(c, fSmall, W-8-width(fSmall, ct), 21, ct, cMuted)
+		f.Right(&g.Body, right, 22, ct, cText3)
+		right -= g.Body.Width(ct) + 14
+	}
+	if m.Known {
+		f.Right(&g.Medium, right, 22, deci(m.Temp)+"°", cText2)
 	}
 }
 
-// ---- home: the drink menu ----
+// ---- home ----
 
-func (u *UI) home(c Canvas) {
+func (u *UI) home(f *g.Frame) {
 	m := &u.M
-	// One line for what needs attention, or the last result.
-	msg, col := "", cMuted
 	switch {
 	case u.toast != "":
-		msg, col = u.toast, cCrema
+		u.banner(f, u.toast, u.toastBad)
 	case m.Mode == controller.ModeHalted:
-		msg, col = "Halted: "+m.Fault.String()+". Power cycle to reset.", cBad
+		u.banner(f, "Halted: "+m.Fault.String(), true)
 	case m.WaterLow:
-		msg, col = "Refill the water tank", cWater
+		u.banner(f, "Refill the water tank", true)
 	case m.BeansLow:
-		msg, col = "Add beans", cWarn
+		u.banner(f, "Add beans", true)
 	case m.BinFull:
-		msg, col = "Empty the grounds bin", cWarn
+		u.banner(f, "Empty the grounds bin", true)
 	case m.Standby:
-		msg = "Tap a drink to wake and brew"
+		f.Center(&g.Body, 0, 50, W, "Choose a drink to wake the machine", cText3)
 	case m.Temp < m.Setpoint-10:
-		msg = "Heating up. You can order now."
-	default:
-		msg = "Choose a drink"
+		f.Center(&g.Body, 0, 50, W, "Warming up. Order now, it will wait.", cText3)
 	}
-	center(c, fSmall, 0, 50, W, msg, col)
 
-	const tw, th, gap, x0, y0 = 98, 60, 7, 8, 58
+	const tw, th, gap, x0, y0 = 96, 66, 8, 8, 60
 	for i := controller.RecipeID(0); i < controller.NumRecipes; i++ {
-		col, row := int16(i%3), int16(i/3)
-		x, y := x0+col*(tw+gap), y0+row*(th+gap)
-		bg := cPanel2
+		x, y := x0+int(i%3)*(tw+gap), y0+int(i/3)*(th+gap)
+		icon, name, sub, edge := cText2, cText, cText3, cHair
 		if i == controller.Doppio {
-			bg = cCrema
-		}
-		fg := cText
-		if i == controller.Doppio {
-			fg = cDark
+			icon, edge = cAccent, cAccent
 		}
 		if m.Standby {
-			bg = cPanel
+			icon, name, edge = cText3, cText2, cHair
 		}
-		c.FillRectangle(x, y, tw, th, bg)
-		if m.Standby {
-			fg = cMuted
+		f.Round(x, y, tw, th, 14, cSurface, cSurface, 255)
+		w := float32(1)
+		if edge == cAccent {
+			w = 1.5
 		}
-		center(c, fBold, x, y+25, tw, drinkName(i), fg)
-		center(c, fSmall, x, y+47, tw, drinkSize(i, &m.Prefs), fg)
+		f.Outline(x, y, tw, th, 14, w, edge)
+		f.Icon(drinkIcon(i), x+(tw-32)/2, y+3, icon)
+		f.Center(&g.Medium, x, y+46, tw, drinkName(i), name)
+		f.Center(&g.Small, x, y+59, tw, drinkSize(i, &m.Prefs), sub)
 		id := i
 		u.addButton(x, y, tw, th, func() { u.send("b " + strconv.Itoa(int(id))) })
 	}
 
-	by := int16(H - 44)
-	power := "Off"
+	// Dock: three quiet text buttons on a hairline.
+	const dy = 207
+	f.Fill(12, dy, W-24, 1, cHair)
+	power := "Standby"
 	if m.Standby {
-		power = "On"
+		power = "Wake"
 	}
-	u.btn(c, 8, by, 98, 36, power, cPanel2, cText, func() {
+	u.dock(f, 0, dy, &g.IconPower, power, func() {
 		if u.M.Standby {
 			u.send("o 1")
 		} else {
 			u.send("o 0")
 		}
 	})
-	u.btn(c, 111, by, 98, 36, "Settings", cPanel2, cText, func() { u.scr = scrSettings; u.send("p") })
-	u.btn(c, 214, by, 98, 36, "Stats", cPanel2, cText, func() { u.scr = scrStats; u.send("t") })
+	f.Fill(106, dy+9, 1, 16, cHair)
+	u.dock(f, 106, dy, &g.IconGear, "Settings", func() { u.scr = scrSettings; u.send("p") })
+	f.Fill(213, dy+9, 1, 16, cHair)
+	u.dock(f, 213, dy, &g.IconStats, "Stats", func() { u.scr = scrStats; u.send("t") })
+}
+
+func (u *UI) dock(f *g.Frame, x, y int, ic *g.Icon, label string, do func()) {
+	const w = 107
+	tw := ic.W + 6 + g.Body.Width(label)
+	tx := x + (w-tw)/2
+	f.Icon(ic, tx, y+7, cText2)
+	f.Text(&g.Body, tx+ic.W+6, y+22, label, cText2)
+	u.addButton(x, y, w, H-y, do)
+}
+
+// banner shows a short message as a hairline pill under the header.
+func (u *UI) banner(f *g.Frame, msg string, bad bool) {
+	col, ic := cOK, &g.IconCheck
+	if bad {
+		col, ic = cBad, &g.IconAlert
+	}
+	w := g.Medium.Width(msg) + 46
+	x := (W - w) / 2
+	f.Round(x, 35, w, 22, 11, cSurface, cSurface, 255)
+	f.Outline(x, 35, w, 22, 11, 1, g.Mix(cBg, col, 150))
+	f.Icon(ic, x+11, 36, col)
+	f.Text(&g.Medium, x+35, 51, msg, cText)
+}
+
+func drinkIcon(id controller.RecipeID) *g.Icon {
+	switch id {
+	case controller.Doppio:
+		return &g.IconDoppio
+	case controller.Ristretto:
+		return &g.IconRistretto
+	case controller.Lungo:
+		return &g.IconLungo
+	case controller.Americano:
+		return &g.IconAmericano
+	case controller.HotWater:
+		return &g.IconWater
+	}
+	return &g.IconEspresso
 }
 
 func drinkName(id controller.RecipeID) string {
@@ -208,8 +231,11 @@ func drinkSize(id controller.RecipeID, p *controller.Prefs) string {
 	if d.Pucks == 0 {
 		return strconv.Itoa(ml) + " ml"
 	}
-	g := int(p.Dose) * int(d.Pucks) / 10
-	return strconv.Itoa(g) + " g  " + strconv.Itoa(ml) + " ml"
+	dose := int(p.Dose)
+	if dose == 0 {
+		dose = 90
+	}
+	return strconv.Itoa(dose*int(d.Pucks)/10) + " g · " + strconv.Itoa(ml) + " ml"
 }
 
 // ---- brewing ----
@@ -217,7 +243,7 @@ func drinkSize(id controller.RecipeID, p *controller.Prefs) string {
 func stepText(st controller.Step) string {
 	switch st.Op {
 	case controller.OpHeat:
-		return "Heating to " + deci(int(st.Arg)) + " C"
+		return "Heating to " + deci(int(st.Arg)) + "°"
 	case controller.OpGrind:
 		return "Grinding " + deci(int(st.Arg)) + " g"
 	case controller.OpTamp:
@@ -225,113 +251,117 @@ func stepText(st controller.Step) string {
 	case controller.OpExtract:
 		return "Extracting " + strconv.Itoa(int(st.Arg)/10) + " ml"
 	case controller.OpEject:
-		return "Ejecting the puck"
+		return "Clearing the puck"
 	case controller.OpHotWater:
-		return "Adding " + strconv.Itoa(int(st.Arg)/10) + " ml hot water"
+		return "Adding " + strconv.Itoa(int(st.Arg)/10) + " ml water"
 	}
 	return ""
 }
 
-func (u *UI) brewScreen(c Canvas) {
+func (u *UI) brewScreen(f *g.Frame) {
 	m := &u.M
-	name := "Cleaning up"
-	if m.Mode == controller.ModeBrewing && m.Recipe < int(controller.NumRecipes) {
-		name = drinkName(controller.RecipeID(m.Recipe))
-	}
-	center(c, fBig, 0, 72, W, name, cText)
-
 	n := 0
 	for n < controller.MaxSteps && u.recipe.Steps[n].Op != controller.OpEnd {
 		n++
 	}
-	idx := u.stepIdx
-	if idx < 0 {
-		idx = 0
+	idx := max(u.stepIdx, 0)
+	frac := float32(0)
+	if n > 0 {
+		frac = (float32(idx) + 0.5) / float32(n)
 	}
-	// Progress: one segment per step.
-	if n > 0 && m.Mode == controller.ModeBrewing {
-		const x0, y0, total = 16, 92, W - 32
-		seg := int16(total / n)
-		for i := 0; i < n; i++ {
-			col := cPanel2
-			switch {
-			case i < idx:
-				col = cCrema
-			case i == idx:
-				col = cWarn
-			}
-			c.FillRectangle(x0+int16(i)*seg, y0, seg-3, 10, col)
-		}
-		if idx < n {
-			center(c, fMid, 0, 136, W, stepText(u.recipe.Steps[idx]), cCrema)
-		}
-	}
+
+	const cx, cy = 82, 130
+	ringCol := cAccent
 	if m.Mode == controller.ModeCleanup {
-		center(c, fSmall, 0, 120, W, "stopped: "+m.Fault.String(), cBad)
+		ringCol, frac = cBad, 1
 	}
+	f.Ring(cx, cy, 58, 3, frac, ringCol, cHair)
+	f.Icon(&g.IconCup, cx-32, cy-34, cText2)
+
+	const x = 160
+	name := "Cleaning up"
+	if m.Mode == controller.ModeBrewing && m.Recipe < int(controller.NumRecipes) {
+		name = drinkName(controller.RecipeID(m.Recipe))
+	}
+	f.Text(&g.Display, x, 84, name, cText)
+	switch {
+	case m.Mode == controller.ModeCleanup:
+		f.Text(&g.Medium, x, 110, "Stopped: "+m.Fault.String(), cBad)
+		f.Text(&g.Small, x, 128, "Emptying the brewer", cText3)
+	case idx < n:
+		f.Text(&g.Medium, x, 110, stepText(u.recipe.Steps[idx]), cAccent)
+		f.Text(&g.Small, x, 128, "Step "+strconv.Itoa(idx+1)+" of "+strconv.Itoa(n)+" · boiler "+deci(m.Temp)+"°", cText3)
+	}
+
 	if !m.Cup && m.Mode == controller.ModeBrewing {
-		c.FillRectangle(16, 148, W-32, 26, cBad)
-		center(c, fBold, 16, 166, W-32, "Place a cup under the spout", cText)
-	} else {
-		center(c, fSmall, 0, 166, W, "Boiler "+deci(m.Temp)+" C", cMuted)
+		f.Round(x, 146, W-x-12, 28, 14, cSurface, cSurface, 255)
+		f.Outline(x, 146, W-x-12, 28, 14, 1, cBad)
+		f.Icon(&g.IconAlert, x+10, 150, cBad)
+		f.Text(&g.Medium, x+36, 165, "Place a cup", cText)
 	}
 	if m.Mode == controller.ModeBrewing {
-		u.btn(c, 60, H-50, 200, 42, "Cancel", cBad, cText, func() { u.send("x") })
+		u.outlined(f, x, 192, W-x-12, 36, "Cancel", cHair2, cBad, func() { u.send("x") })
 	}
 }
 
 // ---- settings ----
 
-func (u *UI) settings(c Canvas) {
+func (u *UI) settings(f *g.Frame) {
 	p := u.M.Prefs
 	rows := []struct {
 		label, value string
 		field        int
 		v, step      int32
 	}{
-		{"Temperature", deci(int(p.BrewTemp)) + " C", 0, p.BrewTemp, 5},
-		{"Dose / puck", deci(int(p.Dose)) + " g", 1, p.Dose, 5},
+		{"Temperature", deci(int(p.BrewTemp)) + "°C", 0, p.BrewTemp, 5},
+		{"Coffee per puck", deci(int(p.Dose)) + " g", 1, p.Dose, 5},
 		{"Shot size", strconv.Itoa(int(p.ShotScale)) + " %", 2, p.ShotScale, 10},
 		{"Standby after", idleText(p.IdleOffMin), 3, p.IdleOffMin, 5},
 	}
-	const rh = 32
-	y := int16(34)
+	const rh = 34
+	y := 34
 	for _, r := range rows {
-		c.FillRectangle(8, y, W-16, rh-4, cPanel)
-		text(c, fSmall, 16, y+20, r.label, cMuted)
-		text(c, fBold, 140, y+20, r.value, cText)
+		f.Text(&g.Body, 16, y+21, r.label, cText2)
+		f.Text(&g.Medium, 148, y+21, r.value, cText)
 		field, v, step := r.field, r.v, r.step
-		u.btn(c, W-92, y+2, 38, rh-8, "-", cPanel2, cText, func() {
-			nv := v - step
-			if nv < 0 {
-				nv = 0
-			}
-			u.send("P " + strconv.Itoa(field) + " " + strconv.Itoa(int(nv)))
+		u.stepper(f, 256, y+rh/2, "–", func() {
+			u.send("P " + strconv.Itoa(field) + " " + strconv.Itoa(int(max(v-step, 0))))
 		})
-		u.btn(c, W-48, y+2, 38, rh-8, "+", cPanel2, cText, func() {
+		u.stepper(f, 292, y+rh/2, "+", func() {
 			u.send("P " + strconv.Itoa(field) + " " + strconv.Itoa(int(v+step)))
 		})
 		y += rh
+		f.Fill(16, y, W-32, 1, cHair)
 	}
-	// Weekday breakfast warm-up as a single toggle; the console sets others.
 	s := p.Slots[0]
 	on := s.Days == 0x1f && s.From == 405 && s.To == 540
-	c.FillRectangle(8, y, W-16, rh-4, cPanel)
-	text(c, fSmall, 16, y+20, "Warm up weekdays 06:45", cMuted)
-	label, bg, fg := "Off", cPanel2, cText
-	if on {
-		label, bg, fg = "On", cOK, cDark
-	} else if s.Days != 0 {
-		label = "Custom"
+	label := "Warm up weekdays at 06:45"
+	if !on && s.Days != 0 {
+		label = "Warm-up: custom schedule"
 	}
-	u.btn(c, W-92, y+2, 82, rh-8, label, bg, fg, func() {
+	f.Text(&g.Body, 16, y+21, label, cText2)
+	track, knob, kc := cHair2, float32(275), cText2
+	if on {
+		track, knob, kc = cAccent, 295, cBg
+	}
+	f.Round(266, y+8, 38, 20, 10, track, track, 255)
+	f.Circle(knob, float32(y)+18, 7, kc)
+	u.addButton(250, y, 62, rh, func() {
 		if on {
 			u.send("S 1 0 0 0")
 		} else {
 			u.send("S 1 31 405 540")
 		}
 	})
-	u.btn(c, 8, H-38, W-16, 32, "Done", cCrema, cDark, func() { u.scr = scrHome })
+	u.outlined(f, 12, 204, W-24, 30, "Done", cHair2, cText, func() { u.scr = scrHome })
+}
+
+// stepper draws a round hairline +/– button centred at (cx, cy).
+func (u *UI) stepper(f *g.Frame, cx, cy int, label string, do func()) {
+	f.Circle(float32(cx), float32(cy), 13, cSurface)
+	f.Outline(cx-13, cy-13, 26, 26, 13, 1, cHair2)
+	f.Center(&g.Title, cx-13, cy+6, 26, label, cText)
+	u.addButton(cx-17, cy-16, 34, 32, do)
 }
 
 func idleText(m int32) string {
@@ -343,55 +373,52 @@ func idleText(m int32) string {
 
 // ---- stats ----
 
-func (u *UI) stats(c Canvas) {
+func (u *UI) stats(f *g.Frame) {
 	m := &u.M
-	y := int16(52)
-	max := 1
-	total := 0
+	total, most := 0, 1
 	for _, d := range m.Drinks {
-		if d > max {
-			max = d
-		}
 		total += d
+		most = max(most, d)
 	}
-	noun := " drinks"
+	end := f.Text(&g.Huge, 14, 82, strconv.Itoa(total), cText)
+	noun := "drinks"
 	if total == 1 {
-		noun = " drink"
+		noun = "drink"
 	}
-	text(c, fBold, 12, y-6, strconv.Itoa(total)+noun, cText)
+	f.Text(&g.Body, end+8, 82, noun, cText3)
+	y := 96
 	for i := controller.RecipeID(0); i < controller.NumRecipes; i++ {
-		y += 22
 		d := m.Drinks[i]
-		text(c, fSmall, 12, y, drinkName(i), cMuted)
-		bw := int16(44 * d / max)
-		if d > 0 && bw < 2 {
-			bw = 2
+		f.Text(&g.Small, 16, y+9, drinkName(i), cText2)
+		f.Fill(84, y+5, 52, 1, cHair)
+		if d > 0 {
+			f.Round(84, y+4, max(4, 52*d/most), 3, 1, cAccent, cAccent, 255)
 		}
-		c.FillRectangle(98, y-10, bw, 10, cCrema)
-		n := strconv.Itoa(d)
-		text(c, fSmall, 164-width(fSmall, n), y, n, cText)
+		f.Right(&g.Medium, 152, y+10, strconv.Itoa(d), cText)
+		y += 17
 	}
-	avg, tavg := "-", "-"
+	f.Fill(166, 40, 1, 156, cHair)
+
+	avg, tavg := "–", "–"
 	if m.Shots > 0 {
-		avg = deci(m.ShotSum/m.Shots) + "s"
-		tavg = deci(m.TempSum/m.Shots) + "C"
+		avg = deci(m.ShotSum/m.Shots) + " s"
+		tavg = deci(m.TempSum/m.Shots) + "°"
 	}
 	lines := []struct{ k, v string }{
 		{"Shots", strconv.Itoa(m.Shots)},
-		{"Shot avg", avg},
-		{"Temp", tavg},
+		{"Avg shot", avg},
+		{"Avg temp", tavg},
 		{"Water", strconv.Itoa(m.WaterDml/10000) + "." + two(m.WaterDml/100%100) + " l"},
 		{"Coffee", strconv.Itoa(m.GroundDg/10) + " g"},
 		{"Faults", strconv.Itoa(m.Faults)},
 		{"Boots", strconv.Itoa(m.Boots)},
 		{"Watchdog", strconv.Itoa(m.Watchdogs)},
 	}
-	c.FillRectangle(176, 36, 1, 158, cPanel2)
-	y = 52
+	y = 56
 	for _, l := range lines {
-		text(c, fSmall, 186, y, l.k, cMuted)
-		text(c, fSmall, W-10-width(fSmall, l.v), y, l.v, cText)
+		f.Text(&g.Small, 180, y, l.k, cText3)
+		f.Right(&g.Medium, 306, y, l.v, cText)
 		y += 19
 	}
-	u.btn(c, 8, H-38, W-16, 32, "Done", cCrema, cDark, func() { u.scr = scrHome })
+	u.outlined(f, 12, 204, W-24, 30, "Done", cHair2, cText, func() { u.scr = scrHome })
 }
