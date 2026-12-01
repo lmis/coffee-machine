@@ -6,6 +6,8 @@ Bean-to-cup espresso machine firmware in Go, small enough for an Arduino Uno
 It makes a **doppio**: 18 g of coffee, 60 ml, brewed at 91–93 °C, as two
 9 g pucks into the same cup.
 
+![Simulator making a doppio from a cold start](docs/doppio-sim.png)
+
 ```
 $ go run ./cmd/coffeesim
    0.0s  press doppio
