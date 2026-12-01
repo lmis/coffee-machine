@@ -42,6 +42,12 @@ func (u *UI) Draw(f *g.Frame) bool {
 		u.settings(f)
 	case u.scr == scrStats:
 		u.stats(f)
+	case u.scr == scrRecipes:
+		u.recipes(f)
+	case u.scr == scrEdit:
+		u.edit(f)
+	case u.scr == scrKeys:
+		u.keyboard(f)
 	case u.brewing():
 		u.brewScreen(f)
 	default:
@@ -124,12 +130,12 @@ func (u *UI) home(f *g.Frame) {
 	const tw, th, gap, x0, y0 = 96, 66, 8, 8, 60
 	for i := controller.RecipeID(0); i < controller.NumRecipes; i++ {
 		x, y := x0+int(i%3)*(tw+gap), y0+int(i/3)*(th+gap)
-		icon, name, sub, edge := cText2, cText, cText3, cHair
+		ic, name, sub, edge := cText2, cText, cText3, cHair
 		if i == controller.Doppio {
-			icon, edge = cAccent, cAccent
+			ic, edge = cAccent, cAccent
 		}
 		if m.Standby {
-			icon, name, edge = cText3, cText2, cHair
+			ic, name, edge = cText3, cText2, cHair
 		}
 		f.Round(x, y, tw, th, 14, cSurface, cSurface, 255)
 		w := float32(1)
@@ -137,9 +143,9 @@ func (u *UI) home(f *g.Frame) {
 			w = 1.5
 		}
 		f.Outline(x, y, tw, th, 14, w, edge)
-		f.Icon(drinkIcon(i), x+(tw-32)/2, y+3, icon)
-		f.Center(&g.Medium, x, y+46, tw, drinkName(i), name)
-		f.Center(&g.Small, x, y+59, tw, drinkSize(i, &m.Prefs), sub)
+		f.Icon(icon(&m.Recipes[i].Def), x+(tw-32)/2, y+3, ic)
+		f.Center(&g.Medium, x, y+46, tw, u.name(int(i)), name)
+		f.Center(&g.Small, x, y+59, tw, u.size(int(i)), sub)
 		id := i
 		u.addButton(x, y, tw, th, func() { u.send("b " + strconv.Itoa(int(id))) })
 	}
@@ -187,42 +193,39 @@ func (u *UI) banner(f *g.Frame, msg string, bad bool) {
 	f.Text(&g.Medium, x+35, 51, msg, cText)
 }
 
-func drinkIcon(id controller.RecipeID) *g.Icon {
-	switch id {
-	case controller.Doppio:
-		return &g.IconDoppio
-	case controller.Ristretto:
-		return &g.IconRistretto
-	case controller.Lungo:
-		return &g.IconLungo
-	case controller.Americano:
-		return &g.IconAmericano
-	case controller.HotWater:
+// icon picks a picture from what the drink is.
+func icon(d *controller.RecipeDef) *g.Icon {
+	switch {
+	case d.Pucks == 0:
 		return &g.IconWater
+	case d.Water > 0:
+		return &g.IconAmericano
+	case d.Pucks >= 2:
+		return &g.IconDoppio
+	case d.Shot >= 600:
+		return &g.IconLungo
+	case d.Shot <= 200:
+		return &g.IconRistretto
 	}
 	return &g.IconEspresso
 }
 
-func drinkName(id controller.RecipeID) string {
-	switch id {
-	case controller.Espresso:
-		return "Espresso"
-	case controller.Doppio:
-		return "Doppio"
-	case controller.Ristretto:
-		return "Ristretto"
-	case controller.Lungo:
-		return "Lungo"
-	case controller.Americano:
-		return "Americano"
-	case controller.HotWater:
-		return "Hot water"
+// name is a slot's name as shown: first letter capitalised.
+func (u *UI) name(id int) string {
+	if id < 0 || id >= int(controller.NumRecipes) {
+		return "?"
 	}
-	return "?"
+	n := u.M.Recipes[id].Name
+	if n != "" && n[0] >= 'a' && n[0] <= 'z' {
+		n = string(n[0]-'a'+'A') + n[1:]
+	}
+	return n
 }
 
-func drinkSize(id controller.RecipeID, p *controller.Prefs) string {
-	d := &controller.Recipes[id]
+// size summarises a recipe: coffee and total volume.
+func (u *UI) size(id int) string {
+	d := &u.M.Recipes[id].Def
+	p := &u.M.Prefs
 	scale := int(p.ShotScale)
 	if scale == 0 {
 		scale = 100
@@ -231,7 +234,10 @@ func drinkSize(id controller.RecipeID, p *controller.Prefs) string {
 	if d.Pucks == 0 {
 		return strconv.Itoa(ml) + " ml"
 	}
-	dose := int(p.Dose)
+	dose := int(d.Dose)
+	if dose == 0 {
+		dose = int(p.Dose)
+	}
 	if dose == 0 {
 		dose = 90
 	}
@@ -281,7 +287,7 @@ func (u *UI) brewScreen(f *g.Frame) {
 	const x = 160
 	name := "Cleaning up"
 	if m.Mode == controller.ModeBrewing && m.Recipe < int(controller.NumRecipes) {
-		name = drinkName(controller.RecipeID(m.Recipe))
+		name = u.name(m.Recipe)
 	}
 	f.Text(&g.Display, x, 84, name, cText)
 	switch {
@@ -318,11 +324,11 @@ func (u *UI) settings(f *g.Frame) {
 		{"Shot size", strconv.Itoa(int(p.ShotScale)) + " %", 2, p.ShotScale, 10},
 		{"Standby after", idleText(p.IdleOffMin), 3, p.IdleOffMin, 5},
 	}
-	const rh = 34
+	const rh = 28
 	y := 34
 	for _, r := range rows {
-		f.Text(&g.Body, 16, y+21, r.label, cText2)
-		f.Text(&g.Medium, 148, y+21, r.value, cText)
+		f.Text(&g.Body, 16, y+19, r.label, cText2)
+		f.Text(&g.Medium, 148, y+19, r.value, cText)
 		field, v, step := r.field, r.v, r.step
 		u.stepper(f, 256, y+rh/2, "–", func() {
 			u.send("P " + strconv.Itoa(field) + " " + strconv.Itoa(int(max(v-step, 0))))
@@ -339,13 +345,13 @@ func (u *UI) settings(f *g.Frame) {
 	if !on && s.Days != 0 {
 		label = "Warm-up: custom schedule"
 	}
-	f.Text(&g.Body, 16, y+21, label, cText2)
+	f.Text(&g.Body, 16, y+19, label, cText2)
 	track, knob, kc := cHair2, float32(275), cText2
 	if on {
 		track, knob, kc = cAccent, 295, cBg
 	}
-	f.Round(266, y+8, 38, 20, 10, track, track, 255)
-	f.Circle(knob, float32(y)+18, 7, kc)
+	f.Round(266, y+5, 38, 18, 9, track, track, 255)
+	f.Circle(knob, float32(y)+14, 6.5, kc)
 	u.addButton(250, y, 62, rh, func() {
 		if on {
 			u.send("S 1 0 0 0")
@@ -353,7 +359,12 @@ func (u *UI) settings(f *g.Frame) {
 			u.send("S 1 31 405 540")
 		}
 	})
-	u.outlined(f, 12, 204, W-24, 30, "Done", cHair2, cText, func() { u.scr = scrHome })
+	y += rh
+	f.Fill(16, y, W-32, 1, cHair)
+	f.Text(&g.Body, 16, y+19, "Recipes", cText2)
+	f.Right(&g.Medium, 304, y+19, "Edit  ›", cText)
+	u.addButton(0, y, W, rh, func() { u.scr = scrRecipes; u.send("r") })
+	u.outlined(f, 12, 206, W-24, 28, "Done", cHair2, cText, func() { u.scr = scrHome })
 }
 
 // stepper draws a round hairline +/– button centred at (cx, cy).
@@ -389,7 +400,7 @@ func (u *UI) stats(f *g.Frame) {
 	y := 96
 	for i := controller.RecipeID(0); i < controller.NumRecipes; i++ {
 		d := m.Drinks[i]
-		f.Text(&g.Small, 16, y+9, drinkName(i), cText2)
+		f.Text(&g.Small, 16, y+9, u.name(int(i)), cText2)
 		f.Fill(84, y+5, 52, 1, cHair)
 		if d > 0 {
 			f.Round(84, y+4, max(4, 52*d/most), 3, 1, cAccent, cAccent, 255)

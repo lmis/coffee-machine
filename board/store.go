@@ -1,6 +1,10 @@
 package board
 
-import "github.com/lmis/coffee-machine/controller"
+import (
+	"unsafe"
+
+	"github.com/lmis/coffee-machine/controller"
+)
 
 // EEPROM is non-volatile byte storage (1 KB on the ATmega328P). Writes
 // wear it out (~100k cycles per byte), so everything here writes only
@@ -12,21 +16,25 @@ type EEPROM interface {
 
 // EEPROM layout.
 const (
-	addrPrefs  = 0   // one prefs record
-	addrStatsA = 64  // stats records alternate between two slots
-	addrStatsB = 192 //
-	addrFaults = 320 // ring of fault/boot entries
-	faultSlots = 16
-	faultSize  = 8
-	EEPROMSize = addrFaults + faultSlots*faultSize
+	addrPrefs   = 0   // one prefs record
+	addrStatsA  = 64  // stats records alternate between two slots
+	addrStatsB  = 192 //
+	addrFaults  = 320 // ring of fault/boot entries
+	faultSlots  = 16
+	faultSize   = 8
+	addrRecipes = 448 // the six recipe slots, names included
+	recipeSize  = controller.MaxNameLen + uint16(unsafe.Sizeof(controller.RecipeDef{}))
+	recipesLen  = uint16(controller.NumRecipes) * recipeSize
+	EEPROMSize  = addrRecipes + headerSize + recipesLen + 1
 )
 
 // Record header: magic, kind, sequence (2 bytes), payload length; then the
 // payload and a CRC-8 over everything after the magic byte.
 const (
 	recMagic   = 0xC0
-	kindPrefs  = 0x11 // high nibble kind, low nibble format version
+	kindPrefs  = 0x12 // high nibble kind, low nibble format version
 	kindStats  = 0x21
+	kindRecipe = 0x31
 	headerSize = 5
 )
 
@@ -88,6 +96,24 @@ func (r *recReader) u16() uint16 { return uint16(r.u8()) | uint16(r.u8())<<8 }
 //go:noinline
 func (r *recReader) u32() uint32 { return uint32(r.u16()) | uint32(r.u16())<<16 }
 
+// bytes writes a value's memory as-is. Each board only ever reads back its
+// own EEPROM, so the struct layout of its own architecture is fine, and it
+// is far smaller code on AVR than writing field by field.
+//
+//go:noinline
+func (w *recWriter) bytes(p unsafe.Pointer, n uintptr) {
+	for i := uintptr(0); i < n; i++ {
+		w.u8(*(*byte)(unsafe.Add(p, i)))
+	}
+}
+
+//go:noinline
+func (r *recReader) bytes(p unsafe.Pointer, n uintptr) {
+	for i := uintptr(0); i < n; i++ {
+		*(*byte)(unsafe.Add(p, i)) = r.u8()
+	}
+}
+
 // header writes or checks a record header; it returns the sequence number.
 func (w *recWriter) header(kind byte, seq uint16, n byte) {
 	w.raw(recMagic)
@@ -114,21 +140,13 @@ func (r *recReader) crcOK() bool {
 
 // ---- Prefs ----
 
-const prefsLen = 4*2 + controller.NumSlots*5
+var prefsLen = byte(unsafe.Sizeof(controller.Prefs{}))
 
 // SavePrefs stores the preferences.
 func SavePrefs(e EEPROM, p *controller.Prefs) {
 	w := recWriter{e: e, addr: addrPrefs}
 	w.header(kindPrefs, 0, prefsLen)
-	w.u16(uint16(p.BrewTemp))
-	w.u16(uint16(p.Dose))
-	w.u16(uint16(p.ShotScale))
-	w.u16(uint16(p.IdleOffMin))
-	for _, s := range p.Slots {
-		w.u8(s.Days)
-		w.u16(s.From)
-		w.u16(s.To)
-	}
+	w.bytes(unsafe.Pointer(p), uintptr(prefsLen))
 	w.raw(w.crc)
 }
 
@@ -136,80 +154,28 @@ func SavePrefs(e EEPROM, p *controller.Prefs) {
 // or they are corrupt, in which case p holds the defaults.
 func LoadPrefs(e EEPROM, p *controller.Prefs) (ok bool) {
 	r := recReader{e: e, addr: addrPrefs}
-	if _, ok := r.header(kindPrefs, prefsLen); !ok {
-		*p = controller.DefaultPrefs
-		return false
+	if _, ok := r.header(kindPrefs, prefsLen); ok {
+		r.bytes(unsafe.Pointer(p), uintptr(prefsLen))
+		if r.crcOK() {
+			p.Validate()
+			return true
+		}
 	}
-	p.BrewTemp = int32(int16(r.u16()))
-	p.Dose = int32(int16(r.u16()))
-	p.ShotScale = int32(int16(r.u16()))
-	p.IdleOffMin = int32(int16(r.u16()))
-	for i := range p.Slots {
-		p.Slots[i].Days = r.u8()
-		p.Slots[i].From = r.u16()
-		p.Slots[i].To = r.u16()
-	}
-	if !r.crcOK() {
-		*p = controller.DefaultPrefs
-		return false
-	}
-	p.Validate()
-	return true
+	*p = controller.DefaultPrefs
+	return false
 }
 
 // ---- Stats ----
 
-const statsLen = 2 + 2 + int(controller.NumRecipes)*2 + 6*4 + 2 + 2 + 4 + 4 + int(controller.NumFaults)*2
-
-func writeStats(w *recWriter, s *controller.Stats) {
-	w.u16(s.Boots)
-	w.u16(s.WatchdogResets)
-	for _, d := range s.Drinks {
-		w.u16(d)
-	}
-	w.u32(s.Shots)
-	w.u32(s.Pucks)
-	w.u32(s.WaterDeciMl)
-	w.u32(s.GroundDeciG)
-	w.u32(s.HeaterSec)
-	w.u32(s.PumpSec)
-	w.u16(s.ShotTimeMin)
-	w.u16(s.ShotTimeMax)
-	w.u32(s.ShotTimeSum)
-	w.u32(s.ShotTempSum)
-	for _, f := range s.Faults {
-		w.u16(f)
-	}
-}
-
-func readStats(r *recReader, s *controller.Stats) {
-	s.Boots = r.u16()
-	s.WatchdogResets = r.u16()
-	for i := range s.Drinks {
-		s.Drinks[i] = r.u16()
-	}
-	s.Shots = r.u32()
-	s.Pucks = r.u32()
-	s.WaterDeciMl = r.u32()
-	s.GroundDeciG = r.u32()
-	s.HeaterSec = r.u32()
-	s.PumpSec = r.u32()
-	s.ShotTimeMin = r.u16()
-	s.ShotTimeMax = r.u16()
-	s.ShotTimeSum = r.u32()
-	s.ShotTempSum = r.u32()
-	for i := range s.Faults {
-		s.Faults[i] = r.u16()
-	}
-}
+var statsLen = byte(unsafe.Sizeof(controller.Stats{}))
 
 func loadStatsAt(e EEPROM, addr uint16, s *controller.Stats) (uint16, bool) {
 	r := recReader{e: e, addr: addr}
-	seq, ok := r.header(kindStats, byte(statsLen))
+	seq, ok := r.header(kindStats, statsLen)
 	if !ok {
 		return 0, false
 	}
-	readStats(&r, s)
+	r.bytes(unsafe.Pointer(s), uintptr(statsLen))
 	return seq, r.crcOK()
 }
 
@@ -253,8 +219,8 @@ func (st *StatsStore) Save(s *controller.Stats) {
 		addr = addrStatsB
 	}
 	w := recWriter{e: st.e, addr: addr}
-	w.header(kindStats, st.seq, byte(statsLen))
-	writeStats(&w, s)
+	w.header(kindStats, st.seq, statsLen)
+	w.bytes(unsafe.Pointer(s), uintptr(statsLen))
 	w.raw(w.crc)
 }
 
@@ -347,4 +313,85 @@ func (l *FaultLog) Clear() {
 		}
 	}
 	l.next = 0
+}
+
+// ---- Recipes ----
+
+// Factory restores in SaveRecipes.
+const (
+	keepNames    = -1 // keep the names already stored
+	factoryNames = -2 // write the factory names
+)
+
+func nameAddr(id int) uint16 {
+	return addrRecipes + headerSize + uint16(id)*recipeSize
+}
+
+// RecipeNameByte returns byte i of slot id's stored name (0 past its end).
+func RecipeNameByte(e EEPROM, id, i int) byte {
+	return e.Load(nameAddr(id) + uint16(i))
+}
+
+// RecipeName reads a slot's name (for the desktop and simulator).
+func RecipeName(e EEPROM, id int) string {
+	var b []byte
+	for i := 0; i < controller.MaxNameLen; i++ {
+		c := RecipeNameByte(e, id, i)
+		if c == 0 {
+			break
+		}
+		b = append(b, c)
+	}
+	return string(b)
+}
+
+// SaveRecipes writes the recipe slots. Names are copied from what is
+// already stored, except slot nameID which gets name, or all slots when
+// nameID is factoryNames.
+//
+//go:noinline
+func SaveRecipes(e EEPROM, defs *[controller.NumRecipes]controller.RecipeDef, nameID int, name []byte) {
+	w := recWriter{e: e, addr: addrRecipes}
+	w.header(kindRecipe, 0, byte(recipesLen))
+	for id := range defs {
+		for i := 0; i < controller.MaxNameLen; i++ {
+			var c byte
+			switch {
+			case nameID == factoryNames:
+				if n := controller.DefaultNames[id]; i < len(n) {
+					c = n[i]
+				}
+			case id == nameID:
+				if i < len(name) {
+					c = name[i]
+				}
+			default:
+				c = e.Load(w.addr)
+			}
+			w.u8(c)
+		}
+		w.bytes(unsafe.Pointer(&defs[id]), unsafe.Sizeof(defs[id]))
+	}
+	w.raw(w.crc)
+}
+
+// LoadRecipes reads the recipe slots into defs. If none are stored or they
+// are corrupt, it stores and returns the factory recipes.
+func LoadRecipes(e EEPROM, defs *[controller.NumRecipes]controller.RecipeDef) bool {
+	r := recReader{e: e, addr: addrRecipes}
+	if _, ok := r.header(kindRecipe, byte(recipesLen)); ok {
+		for id := range defs {
+			for i := 0; i < controller.MaxNameLen; i++ {
+				r.u8()
+			}
+			r.bytes(unsafe.Pointer(&defs[id]), unsafe.Sizeof(defs[id]))
+			defs[id].Validate()
+		}
+		if r.crcOK() {
+			return true
+		}
+	}
+	*defs = controller.DefaultRecipes
+	SaveRecipes(e, defs, factoryNames, nil)
+	return false
 }

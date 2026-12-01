@@ -1,6 +1,7 @@
 package human
 
 import (
+	"github.com/lmis/coffee-machine/controller"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,10 @@ func TestEncode(t *testing.T) {
 		"sched 2 weekdays 06:45 09:00": "S 2 31 405 540",
 		"sched 3 M-W-F-- 07:00 07:30":  "S 3 21 420 450",
 		"sched 1 off":                  "S 1 0 0 0",
-		"time wed 10:15":               "c 3495",
+		"time wed 10:15":               "c 14158695 1",
+		"time 2026-12-02 10:15":        "c 14158695 1",
+		"zone +01:00 eu":               "P 4 60\nP 5 1",
+		"zone -05:00 us":               "P 4 -300\nP 5 2",
 		"time":                         "c",
 		"brew hot water":               "b 5",
 		"brew lungo":                   "b 3",
@@ -55,11 +59,12 @@ func TestDecode(t *testing.T) {
 		"X 3":                                    "error: no clock fitted",
 		"E 173100 6 1 602":                       "[173.1 s] doppio ready, 60.2 ml",
 		"E 0 1 1 0":                              "[0.0 s] boot: watchdog",
-		"P 935 95 120 45":                        "temp 93.5 C | dose 9.5 g | shot 120% | idle 45 min",
+		"P 935 95 120 45 60 1":                   "temp 93.5 C | dose 9.5 g | shot 120% | idle 45 min | zone UTC+01:00 EU",
 		"PS 1 31 405 540":                        "sched 1 MTWTF-- 06:45-09:00",
 		"PS 2 0 0 0":                             "sched 2 off",
-		"C 3495":                                 "Wed 10:15",
-		"C 65535":                                "--- --:--",
+		"C 3555 14158695 60 1 0":                 "Wed 2026-12-02 11:15 · UTC+01:00 EU",
+		"C 65535 0 0 0 0":                        "no clock",
+		"C 0 13911780 60 1 1":                    "Sun 2026-06-14 01:00 (summer time)",
 		"L 3 2 420 7 7":                          "#3 boot 2 Mon 07:00 abort: no flow",
 		"TD 1 2 0 0 0 0":                         "drinks 3 | espresso 1 | doppio 2",
 		"TF 0 0 0 1 0 0 0 0 0 0":                 "faults | no cup 1",
@@ -72,7 +77,7 @@ func TestDecode(t *testing.T) {
 		}
 	}
 	// A data block's trailing ok is dropped; a bare ok is kept.
-	if got := Decode("C 420\nK\n"); got != "Mon 07:00\n" {
+	if got := Decode("C 420 14155620 0 0 0\nK\n"); got != "Mon 2026-11-30 07:00 · UTC+00:00\n" {
 		t.Errorf("Decode = %q", got)
 	}
 	var s Stream
@@ -82,4 +87,49 @@ func TestDecode(t *testing.T) {
 	if got := s.Feed("0 9 0 0\n"); !strings.Contains(got, "brewer emptied") {
 		t.Errorf("continued feed = %q", got)
 	}
+}
+
+// Negative numbers must survive the device's number formatting.
+func TestNegativeZoneDecodes(t *testing.T) {
+	if got := Line("P 920 90 100 30 -300 2"); !strings.Contains(got, "zone UTC-05:00 US") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestRecipeCommands(t *testing.T) {
+	cases := map[string]string{
+		"recipes":                  "r",
+		"recipe 3 name Cortado":    "N 2 Cortado",
+		"recipe 3 name Flat White": "N 2 Flat White",
+		"recipe 3 pucks 2":         "W 2 0 2",
+		"recipe 3 shot 40":         "W 2 1 400",
+		"recipe 3 water 0":         "W 2 2 0",
+		"recipe 3 dose 9.5":        "W 2 3 95",
+		"recipe 3 dose default":    "W 2 3 0",
+		"recipe 3 temp 93":         "W 2 4 930",
+		"recipe 6 reset":           "F 5",
+		"brew 2":                   "b 1",
+	}
+	for in, want := range cases {
+		got, _, err := Encode(in)
+		if err != nil || got != want {
+			t.Errorf("Encode(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"recipe 7 pucks 1", "recipe 1 name Thirteen chars", "recipe 1 foam 3"} {
+		if _, _, err := Encode(bad); err == nil {
+			t.Errorf("Encode(%q) accepted", bad)
+		}
+	}
+	// Names learnt from the machine are used for brewing and in events.
+	if got := Line("R 2 2 400 0 0 0 Cortado"); got != "3 Cortado: 2 pucks × 40 ml · dose default · temp default" {
+		t.Errorf("recipe line %q", got)
+	}
+	if wire, _, _ := Encode("brew cortado"); wire != "b 2" {
+		t.Errorf("brew by new name: %q", wire)
+	}
+	if got := Line("E 1000 2 2 0"); !strings.Contains(got, "order Cortado") {
+		t.Errorf("event %q", got)
+	}
+	names = controller.DefaultNames // leave the package as other tests expect
 }

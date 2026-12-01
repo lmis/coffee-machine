@@ -18,6 +18,7 @@ const (
 	EvStandby                      // A = Reason
 	EvWake                         // A = Reason
 	EvPrefs                        // preferences changed
+	EvRecipe                       // A = recipe slot edited or renamed
 )
 
 // BootReason is why the microcontroller (re)started.

@@ -42,6 +42,7 @@ type Machine struct {
 
 	Prefs     controller.Prefs
 	PrefsOK   bool
+	Recipes   [controller.NumRecipes]RecipeInfo
 	Drinks    [controller.NumRecipes]int
 	Shots     int
 	ShotSum   int // deci-s
@@ -53,12 +54,21 @@ type Machine struct {
 	Faults    int
 }
 
+// RecipeInfo is one recipe slot as the machine reports it.
+type RecipeInfo struct {
+	Name string
+	Def  controller.RecipeDef
+}
+
 type screen uint8
 
 const (
 	scrHome screen = iota
 	scrSettings
 	scrStats
+	scrRecipes
+	scrEdit
+	scrKeys
 )
 
 type button struct {
@@ -80,8 +90,12 @@ type UI struct {
 	lastStat uint32
 	started  bool
 
-	recipe   controller.Recipe // the drink being made, rebuilt locally from prefs
-	stepIdx  int
+	recipe  controller.Recipe // the drink being made, rebuilt locally from prefs
+	stepIdx int
+
+	editID   int    // recipe slot being edited
+	keys     []byte // name being typed
+	shift    bool
 	toast    string
 	toastBad bool
 	toastEnd uint32
@@ -92,6 +106,9 @@ func New() *UI {
 	u := &UI{dirty: true}
 	u.M.Recipe = 255
 	u.M.Clock = 65535
+	for i := range u.M.Recipes {
+		u.M.Recipes[i] = RecipeInfo{Name: controller.DefaultNames[i], Def: controller.DefaultRecipes[i]}
+	}
 	return u
 }
 
@@ -105,6 +122,12 @@ func (u *UI) Screen() string {
 		return "settings"
 	case scrStats:
 		return "stats"
+	case scrRecipes:
+		return "recipes"
+	case scrEdit:
+		return "edit"
+	case scrKeys:
+		return "keyboard"
 	}
 	if u.brewing() {
 		return "brewing"
@@ -121,6 +144,7 @@ func (u *UI) Tick(now uint32) []string {
 	if !u.started {
 		u.started = true
 		u.send("p")
+		u.send("r")
 		u.send("t")
 		u.send("s")
 		u.lastPoll = now
@@ -167,6 +191,10 @@ func atoiAll(f []string) ([]int, bool) {
 }
 
 func (u *UI) line(l string) {
+	if strings.HasPrefix(l, "R ") {
+		u.recipeLine(l)
+		return
+	}
 	f := strings.Fields(l)
 	if len(f) == 0 {
 		return
@@ -239,6 +267,25 @@ func (u *UI) line(l string) {
 	}
 }
 
+// recipeLine parses "R id pucks shot water dose temp name…".
+func (u *UI) recipeLine(l string) {
+	f := strings.SplitN(l, " ", 8)
+	if len(f) < 8 {
+		return
+	}
+	n, ok := atoiAll(f[1:7])
+	if !ok || n[0] < 0 || n[0] >= int(controller.NumRecipes) {
+		return
+	}
+	r := RecipeInfo{Name: f[7], Def: controller.RecipeDef{
+		Pucks: uint8(n[1]), Shot: int16(n[2]), Water: int16(n[3]), Dose: int16(n[4]), Temp: int16(n[5]),
+	}}
+	if u.M.Recipes[n[0]] != r {
+		u.M.Recipes[n[0]] = r
+		u.dirty = true
+	}
+}
+
 func (u *UI) event(code controller.EventCode, a, b int) {
 	switch code {
 	case controller.EvOrder:
@@ -251,7 +298,7 @@ func (u *UI) event(code controller.EventCode, a, b int) {
 	case controller.EvStep:
 		u.stepIdx++
 	case controller.EvDone:
-		u.toast = drinkName(controller.RecipeID(a)) + " ready · " + strconv.Itoa(b/10) + " ml"
+		u.toast = u.name(a) + " ready · " + strconv.Itoa(b/10) + " ml"
 		u.toastBad = false
 		u.toastEnd = u.now + 8000
 		u.send("t")
@@ -265,6 +312,8 @@ func (u *UI) event(code controller.EventCode, a, b int) {
 		u.toastEnd = u.now + 6000
 	case controller.EvPrefs:
 		u.send("p")
+	case controller.EvRecipe:
+		u.send("r")
 	}
 	u.send("s")
 }
@@ -280,7 +329,8 @@ func (u *UI) build() {
 	if !u.M.PrefsOK {
 		p = &controller.DefaultPrefs
 	}
-	controller.Build(controller.RecipeID(u.M.Recipe), p, &u.recipe)
+	id := controller.RecipeID(u.M.Recipe)
+	controller.Build(id, &u.M.Recipes[id].Def, p, &u.recipe)
 }
 
 func (u *UI) brewing() bool {

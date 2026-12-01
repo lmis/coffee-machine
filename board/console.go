@@ -14,12 +14,17 @@ import "github.com/lmis/coffee-machine/controller"
 //	t                  stats
 //	l                  fault log
 //	p                  preferences
-//	P field value      set preference: 0 temp (deci-°C), 1 dose (deci-g), 2 shot %, 3 idle min
+//	P field value      set preference: 0 temp (deci-°C), 1 dose (deci-g), 2 shot %, 3 idle min,
+//	                   4 zone offset (minutes east of UTC, may be negative), 5 DST rule (0 none, 1 EU, 2 US)
 //	S n days from to   schedule slot n (1-4), days bitmask (0 = off), minutes since midnight
-//	c [minute]         read or set the clock (minute of week, Monday 00:00 = 0)
+//	c [minutes [1]]    read or set the clock: UTC minutes since 2000-01-01, or local if followed by 1
 //	b id               brew recipe id
 //	x                  cancel the drink being made
 //	o 0|1              power: 0 standby, 1 on
+//	r                  list recipes
+//	W id field value   edit recipe: 0 pucks, 1 shot (deci-ml), 2 water (deci-ml), 3 dose (deci-g, 0 = default), 4 temp (deci-°C, 0 = default)
+//	N id name          rename recipe (1-12 printable characters)
+//	F id               restore one recipe to its factory settings and name
 //	D                  restore default preferences
 //	Z 0|1              clear stats (0) or fault log (1)
 //	v 0|1              stream events off/on
@@ -33,15 +38,17 @@ import "github.com/lmis/coffee-machine/controller"
 //	TD d0 … d5                         drinks per recipe
 //	TF f1 … f10                        fault counts
 //	L seq boot clock code a            fault log entry
-//	P temp dose shot idle              preferences
+//	P temp dose shot idle zone dst     preferences
 //	PS n days from to                  schedule slot
-//	C clock                            clock (65535 = none)
+//	R id pucks shot water dose temp name   recipe slot
+//	C week utc zone rule dst           clock: local minute of week (65535 = none), UTC minutes
+//	                                   since 2000, zone offset, DST rule, 1 if summer time now
 type Console struct {
 	fw     *Firmware
 	out    Writer
 	Stream bool
 
-	line [32]byte
+	line [40]byte
 	n    int
 }
 
@@ -94,7 +101,13 @@ func (c *Console) tag(a, b byte) {
 //
 //go:noinline
 func (c *Console) u(v uint32) {
-	var buf [11]byte
+	c.b(' ')
+	c.digits(v)
+}
+
+//go:noinline
+func (c *Console) digits(v uint32) {
+	var buf [10]byte
 	i := len(buf)
 	for {
 		i--
@@ -104,8 +117,6 @@ func (c *Console) u(v uint32) {
 			break
 		}
 	}
-	i--
-	buf[i] = ' '
 	for ; i < len(buf); i++ {
 		c.b(buf[i])
 	}
@@ -115,13 +126,12 @@ func (c *Console) u(v uint32) {
 //
 //go:noinline
 func (c *Console) i(v int32) {
+	c.b(' ')
 	if v < 0 {
-		c.b(' ')
 		c.b('-')
-		c.u(uint32(-v))
-		return
+		v = -v
 	}
-	c.u(uint32(v))
+	c.digits(uint32(v))
 }
 
 func flag(b bool) uint32 {
@@ -152,8 +162,9 @@ func (c *Console) fail(code uint32) {
 
 // ---- parsing ----
 
-// args parses up to 4 unsigned decimal arguments after the command letter.
-func args(b []byte, out *[4]uint32) (n int, ok bool) {
+// args parses up to 4 decimal arguments (optionally negative) after the
+// command letter.
+func args(b []byte, out *[4]int32) (n int, ok bool) {
 	i := 1
 	for {
 		for i < len(b) && b[i] == ' ' {
@@ -165,14 +176,21 @@ func args(b []byte, out *[4]uint32) (n int, ok bool) {
 		if n == len(out) {
 			return n, false
 		}
-		var v uint32
+		neg := b[i] == '-'
+		if neg {
+			i++
+		}
+		var v int32
 		start := i
 		for i < len(b) && b[i] >= '0' && b[i] <= '9' {
-			v = v*10 + uint32(b[i]-'0')
+			v = v*10 + int32(b[i]-'0')
 			i++
 		}
 		if i == start || i-start > 9 || i < len(b) && b[i] != ' ' {
 			return n, false
+		}
+		if neg {
+			v = -v
 		}
 		out[n] = v
 		n++
@@ -182,7 +200,11 @@ func args(b []byte, out *[4]uint32) (n int, ok bool) {
 // ---- commands ----
 
 func (c *Console) exec(line []byte) {
-	var a [4]uint32
+	if line[0] == 'N' {
+		c.rename(line)
+		return
+	}
+	var a [4]int32
 	n, ok := args(line, &a)
 	if !ok {
 		c.fail(ErrArgs)
@@ -200,12 +222,12 @@ func (c *Console) exec(line []byte) {
 	case 'p':
 		c.prefs()
 	case 'P':
-		if n != 2 || a[0] > 3 || a[1] > 10000 {
+		if n != 2 || a[0] < 0 || a[0] > 5 || a[1] < -10000 || a[1] > 10000 {
 			c.fail(ErrArgs)
 			return
 		}
-		p := *ctrl.Prefs()
-		v := int32(a[1])
+		p := ctrl.Prefs()
+		v := a[1]
 		switch a[0] {
 		case 0:
 			p.BrewTemp = v
@@ -215,35 +237,52 @@ func (c *Console) exec(line []byte) {
 			p.ShotScale = v
 		case 3:
 			p.IdleOffMin = v
+		case 4:
+			p.ZoneOffset = int16(v)
+		case 5:
+			if v < 0 || v > controller.MaxDSTRule {
+				c.fail(ErrArgs)
+				return
+			}
+			p.DST = uint8(v)
 		}
-		c.setPrefs(&p)
+		c.prefsChanged()
+		fw.readClock() // the zone changes local time
 	case 'S':
-		if n != 4 || a[0] < 1 || a[0] > controller.NumSlots || a[1] > 0x7f ||
+		if n != 4 || a[0] < 1 || a[0] > controller.NumSlots || a[1] < 0 || a[1] > 0x7f || a[2] < 0 ||
 			a[1] != 0 && (a[2] >= a[3] || a[3] > controller.MinutesPerDay) {
 			c.fail(ErrArgs)
 			return
 		}
-		p := *ctrl.Prefs()
-		p.Slots[a[0]-1] = controller.Slot{Days: uint8(a[1]), From: uint16(a[2]), To: uint16(a[3])}
-		c.setPrefs(&p)
+		ctrl.Prefs().Slots[a[0]-1] = controller.Slot{Days: uint8(a[1]), From: uint16(a[2]), To: uint16(a[3])}
+		c.prefsChanged()
 	case 'c':
-		if n == 1 {
-			if a[0] >= controller.MinutesPerWeek {
+		if n >= 1 {
+			if a[0] < 0 || n == 2 && a[1] != 1 {
 				c.fail(ErrArgs)
 				return
 			}
-			if !fw.Pins.SetClock(uint16(a[0])) {
+			utc := uint32(a[0])
+			if n == 2 {
+				utc = UTCFromLocal(utc, ctrl.Prefs())
+			}
+			if !fw.Pins.SetClock(utc) {
 				c.fail(ErrNoClock)
 				return
 			}
-			fw.In.Clock, fw.In.ClockOK = uint16(a[0]), true
+			fw.readClock()
 		}
+		p := ctrl.Prefs()
 		c.tag('C', 0)
 		c.u(uint32(c.clock()))
+		c.u(fw.utc)
+		c.i(int32(p.ZoneOffset))
+		c.u(uint32(p.DST))
+		c.u(flag(fw.In.ClockOK && InDST(fw.utc, int32(p.ZoneOffset), p.DST)))
 		c.nl()
 		c.ok(false)
 	case 'b':
-		if n != 1 || a[0] >= uint32(controller.NumRecipes) {
+		if n != 1 || a[0] < 0 || a[0] >= int32(controller.NumRecipes) {
 			c.fail(ErrArgs)
 			return
 		}
@@ -261,9 +300,42 @@ func (c *Console) exec(line []byte) {
 		}
 		ctrl.SetStandby(now, a[0] == 0)
 		c.ok(false)
+	case 'r':
+		c.recipes()
+	case 'W':
+		if n != 3 || a[0] < 0 || a[0] >= int32(controller.NumRecipes) || a[1] < 0 || a[1] > 4 || a[2] < 0 || a[2] > 10000 {
+			c.fail(ErrArgs)
+			return
+		}
+		d := &ctrl.Recipes()[a[0]]
+		v := int16(a[2])
+		switch a[1] {
+		case 0:
+			d.Pucks = uint8(min(a[2], 9))
+		case 1:
+			d.Shot = v
+		case 2:
+			d.Water = v
+		case 3:
+			d.Dose = v
+		case 4:
+			d.Temp = v
+		}
+		c.recipeChanged(int(a[0]), keepNames, nil)
+	case 'F':
+		if n != 1 || a[0] < 0 || a[0] >= int32(controller.NumRecipes) {
+			c.fail(ErrArgs)
+			return
+		}
+		id := a[0]
+		ctrl.Recipes()[id] = controller.DefaultRecipes[id]
+		c.recipeChanged(int(id), int(id), []byte(controller.DefaultNames[id]))
 	case 'D':
-		p := controller.DefaultPrefs
-		c.setPrefs(&p)
+		p := ctrl.Prefs()
+		zone, dst := p.ZoneOffset, p.DST // defaults keep the time zone
+		*p = controller.DefaultPrefs
+		p.ZoneOffset, p.DST = zone, dst
+		c.prefsChanged()
 	case 'Z':
 		if n != 1 {
 			c.fail(ErrArgs)
@@ -284,10 +356,70 @@ func (c *Console) exec(line []byte) {
 	}
 }
 
-func (c *Console) setPrefs(p *controller.Prefs) {
-	clamped := c.fw.Ctrl.SetPrefs(c.fw.last, p)
+func (c *Console) prefsChanged() {
+	clamped := c.fw.Ctrl.PrefsChanged(c.fw.last)
 	SavePrefs(c.fw.store, c.fw.Ctrl.Prefs())
 	c.ok(clamped)
+}
+
+func (c *Console) recipeChanged(id, nameID int, name []byte) {
+	clamped := c.fw.Ctrl.RecipeChanged(c.fw.last, controller.RecipeID(id))
+	SaveRecipes(c.fw.store, c.fw.Ctrl.Recipes(), nameID, name)
+	c.ok(clamped)
+}
+
+// rename handles "N id name": the name is the rest of the line.
+func (c *Console) rename(line []byte) {
+	if len(line) < 4 || line[1] != ' ' || line[2] < '0' || line[2] >= '0'+byte(controller.NumRecipes) || line[3] != ' ' {
+		c.fail(ErrArgs)
+		return
+	}
+	id := int(line[2] - '0')
+	name := line[4:]
+	for len(name) > 0 && name[0] == ' ' {
+		name = name[1:]
+	}
+	for len(name) > 0 && name[len(name)-1] == ' ' {
+		name = name[:len(name)-1]
+	}
+	if len(name) > controller.MaxNameLen {
+		name = name[:controller.MaxNameLen]
+	}
+	if len(name) == 0 {
+		c.fail(ErrArgs)
+		return
+	}
+	for _, b := range name {
+		if b < ' ' || b > '~' {
+			c.fail(ErrArgs)
+			return
+		}
+	}
+	c.recipeChanged(id, id, name)
+}
+
+func (c *Console) recipes() {
+	defs := c.fw.Ctrl.Recipes()
+	for id := range defs {
+		d := &defs[id]
+		c.tag('R', 0)
+		c.u(uint32(id))
+		c.u(uint32(d.Pucks))
+		c.i(int32(d.Shot))
+		c.i(int32(d.Water))
+		c.i(int32(d.Dose))
+		c.i(int32(d.Temp))
+		c.b(' ')
+		for i := 0; i < controller.MaxNameLen; i++ {
+			b := RecipeNameByte(c.fw.store, id, i)
+			if b == 0 {
+				break
+			}
+			c.b(b)
+		}
+		c.nl()
+	}
+	c.ok(false)
 }
 
 func (c *Console) clock() uint16 {
@@ -359,6 +491,8 @@ func (c *Console) prefs() {
 	c.i(p.Dose)
 	c.i(p.ShotScale)
 	c.i(p.IdleOffMin)
+	c.i(int32(p.ZoneOffset))
+	c.u(uint32(p.DST))
 	c.nl()
 	for i := range p.Slots {
 		s := &p.Slots[i]

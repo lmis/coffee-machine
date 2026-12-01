@@ -10,10 +10,10 @@ type Pins interface {
 	Write(p Output, high bool)
 	ShiftOut(b uint8) // panel LEDs via 74HC595
 
-	// Clock reads the real-time clock as minutes since Monday 00:00. ok is
+	// Clock reads the real-time clock: UTC minutes since 2000-01-01. ok is
 	// false if there is no working clock.
-	Clock() (minuteOfWeek uint16, ok bool)
-	SetClock(minuteOfWeek uint16) bool
+	Clock() (utc uint32, ok bool)
+	SetClock(utc uint32) bool
 
 	// Kick resets the hardware watchdog timer. If it is not called for
 	// WatchdogMs the chip reboots.
@@ -83,6 +83,7 @@ type Firmware struct {
 	flow      FlowMeter
 	last      uint32
 	lastClock uint32
+	utc       uint32 // last real-time clock reading
 	lastSave  uint32
 	leds      uint8
 	booted    bool
@@ -106,12 +107,24 @@ func (f *Firmware) Init(p Pins, e EEPROM, out Writer, reason controller.BootReas
 	var prefs controller.Prefs
 	LoadPrefs(e, &prefs)
 	f.ctrl.Init(&controller.DefaultConfig, &prefs)
+	LoadRecipes(e, f.ctrl.Recipes())
 	f.stats.e = e
 	f.stats.Load(f.ctrl.Stats())
 	f.faults.Open(e)
 	f.console = Console{fw: f, out: out, Stream: true}
 	f.ctrl.Boot(reason)
-	f.In.Clock, f.In.ClockOK = p.Clock()
+	f.readClock()
+}
+
+// readClock reads the real-time clock (UTC) and gives the controller
+// local time, with daylight saving applied.
+func (f *Firmware) readClock() {
+	utc, ok := f.Pins.Clock()
+	f.utc, f.In.ClockOK = utc, ok
+	if ok {
+		local, _ := LocalMinutes(utc, f.ctrl.Prefs())
+		f.In.Clock = WeekMinute(local)
+	}
 }
 
 func (f *Firmware) allOff() {
@@ -143,7 +156,7 @@ func (f *Firmware) Poll(now uint32) bool {
 	in := &f.In
 	if now-f.lastClock >= ClockEveryMs {
 		f.lastClock = now
-		in.Clock, in.ClockOK = p.Clock()
+		f.readClock()
 	}
 	in.BoilerTemp = ThermistorDeciC(p.Analog(AnalogBoilerTemp))
 	in.BrewerPos = PotPercent(p.Analog(AnalogBrewerPos))

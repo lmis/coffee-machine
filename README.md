@@ -14,8 +14,8 @@ Uno over serial.
 ![The touchscreen](docs/screens/touch-1-home-heating.png)
 ![The browser test bench making a doppio](docs/screens/01-doppio-brewing.png)
 
-**Uno budget:** 26.6 KB of 32 KB flash, 1.1 KB of 2 KB RAM, no heap.
-**Pico budget:** 126 KB of 2 MB flash, 167 KB of 264 KB RAM, including the
+**Uno budget:** 29.0 KB of 32 KB flash, 1.2 KB of 2 KB RAM, no heap.
+**Pico budget:** 132 KB of 2 MB flash, 167 KB of 264 KB RAM, including the
 150 KB frame buffer.
 
 ## Run it
@@ -74,7 +74,9 @@ and only rows that changed are sent over SPI.
 | ![Home](docs/screens/touch-1-home-heating.png) | ![Brewing](docs/screens/touch-2-brewing.png) |
 | ![Done](docs/screens/touch-3-doppio-ready.png) | ![Needs a cup](docs/screens/touch-4-place-cup.png) |
 | ![Settings](docs/screens/touch-5-settings.png) | ![Standby](docs/screens/touch-6-standby.png) |
-| ![Stats](docs/screens/touch-7-stats.png) | ![Type and icons](docs/screens/touch-specimen.png) |
+| ![Stats](docs/screens/touch-7-stats.png) | ![Recipes](docs/screens/touch-10-recipes.png) |
+| ![Editing a recipe](docs/screens/touch-8-recipe-edit.png) | ![Typing a name](docs/screens/touch-9-keyboard.png) |
+| ![Renamed drink on the home screen](docs/screens/touch-11-home-cortado.png) | ![Type and icons](docs/screens/touch-specimen.png) |
 
 `sim.Panel` connects the same UI code to the simulated Uno's serial port.
 The tests tap real screen coordinates and check what the machine does, and
@@ -95,7 +97,42 @@ Touch calibration constants are at the top of
 `firmware/touch-pico/main.go`; the Pico prints raw touch readings on its USB
 serial port to help adjust them.
 
-## Drinks
+## Recipes
+
+There are six recipe slots, one per hard button and touchscreen tile. Each
+slot has a name and its own settings, all editable:
+
+| Field | Range |
+|---|---|
+| name | 1–12 characters |
+| pucks | 0–2 (0 = hot water only) |
+| shot | 10–150 ml per puck (scaled by the global shot size) |
+| hot water | none or 10–300 ml, added after the coffee |
+| dose | 7–11 g per puck, or "default" to use the global setting |
+| temperature | 85–96 °C, or "default" |
+
+```
+recipes
+recipe 3 name Cortado
+recipe 3 pucks 2
+recipe 3 shot 40
+recipe 3 temp 94
+recipe 3 dose default
+recipe 3 reset            # back to the factory recipe and name
+brew cortado              # or brew 3
+```
+
+The touchscreen edits them under Settings › Recipes, with − and + controls
+and an on-screen keyboard for names. The web bench has a table that sends
+the same commands. On the Uno, only the numbers are held in RAM (54 bytes);
+names stay in EEPROM and are streamed out on request. Every value is
+range-checked by the controller, whoever sent it. Stats are counted per
+slot.
+
+![Recipe editor](docs/screens/touch-8-recipe-edit.png)
+![Keyboard](docs/screens/touch-9-keyboard.png)
+
+## Factory drinks
 
 | Drink | Pucks | Coffee | Volume |
 |---|---|---|---|
@@ -128,6 +165,26 @@ The machine heats 5 minutes before a scheduled slot, stays on through it,
 then goes to standby after the idle timeout. Cancel while idle toggles
 standby; any drink button wakes it. Without a clock module, schedules are
 off and everything else still works.
+
+### Time zones and daylight saving
+
+The DS3231 clock keeps **UTC**, which never jumps. The Uno works out local
+time from a zone setting: a standard offset plus a DST rule.
+
+```
+zone +01:00 eu      # Berlin, Paris: last Sunday of March to last Sunday of October
+zone -05:00 us      # New York: second Sunday of March to first Sunday of November
+zone +09:00 none    # Tokyo
+time sync           # set the clock from the computer or browser you're using
+time 2026-12-01 07:30   # or set it by local date and time
+```
+
+Schedules use local time, so the 06:45 warm-up stays at 06:45 across the
+change without anyone touching the clock. The rules are integer
+arithmetic, a few hundred bytes on the Uno. Tests check them against Go's
+time-zone database every half hour for four years in five zones, and run
+the full firmware through a real spring-forward. Southern-hemisphere rules
+are not built in. Use a fixed offset there and adjust it twice a year.
 
 ![Settings](docs/screens/04-settings.png)
 ![Overnight standby, then the schedule wakes it](docs/screens/10-schedule-wakes-dark.png)
@@ -184,6 +241,11 @@ doppio) or `s` (status). Replies are data lines and `K` or `X code`, and
 events stream as `E t code a b`. The full list is in `board/console.go`.
 Prefix a line with `!` in any terminal to send it raw.
 
+Highlights: `s` status, `t` stats, `l` fault log, `p` settings, `r`
+recipes, `P field value` settings, `W id field value` recipe, `N id name`
+rename, `F id` factory recipe, `S n days from to` schedule, `c [utc]` clock,
+`b id` brew, `x` cancel, `o 0|1` standby.
+
 ## Safety
 
 Checked on every tick, independent of the recipe:
@@ -210,7 +272,7 @@ defence, not the first.
 | A1 | analog in | Brewer position potentiometer (0 V = fully down) |
 | A2 | analog in | Button ladder, 10 kΩ pull-up; to GND via Espresso 0 Ω, Doppio 1 k, Ristretto 2.2 k, Lungo 3.9 k, Americano 6.8 k, Hot water 12 k, Cancel/Power 22 k |
 | A3 | analog in | Supply switches, 10 kΩ pull-up; beans-low switch via 4.7 k, bin-full switch via 10 k |
-| A4 / A5 | I²C | DS3231 real-time clock (SDA / SCL); day register 1 = Monday |
+| A4 / A5 | I²C | DS3231 real-time clock (SDA / SCL), holding UTC |
 | D2 | in, pull-up | Flow meter pulses (5880 pulses/L, e.g. YF-S401) |
 | D3 | out | Heater SSR |
 | D4 | out | Grinder relay |

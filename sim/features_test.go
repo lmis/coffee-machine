@@ -36,7 +36,7 @@ func TestEveryRecipe(t *testing.T) {
 				t.Errorf("bin %d pucks", h.M.BinPucks)
 			}
 			minT := 88.0
-			if controller.Recipes[c.id].Water > 0 {
+			if controller.DefaultRecipes[c.id].Water > 0 {
 				minT = 85 // hot water for an americano may dip a little; coffee may not
 			}
 			if cup.MinTemp < minT || cup.MaxTemp > 96 {
@@ -223,6 +223,7 @@ func TestEventsStreamToSerial(t *testing.T) {
 
 func TestEEPROMWearIsSmall(t *testing.T) {
 	b := NewBench()
+	b.E.Writes = 0 // first boot writes the factory recipes once; measure drinks only
 	for i := 0; i < 10; i++ {
 		b.M.PlaceCup()
 		benchBrew(t, b, controller.Espresso)
@@ -273,7 +274,7 @@ func TestCancelButtonTogglesStandby(t *testing.T) {
 func TestScheduleWarmsUpForBreakfast(t *testing.T) {
 	b := NewBench()
 	b.Type("sched 1 weekdays 06:45 09:00")
-	b.Type("time sun 23:00")
+	b.Type("time 2026-11-29 23:00")
 	// Overnight the idle timeout puts it to sleep.
 	b.Run(60 * 60 * 1000)
 	if !b.FW.Ctrl.Standby() {
@@ -297,7 +298,7 @@ func TestScheduleWarmsUpForBreakfast(t *testing.T) {
 	mustContain(t, b.Text(), "wake (schedule)", "standby (idle timeout)")
 
 	// Saturday morning: stays cold.
-	b.Type("time sat 06:00")
+	b.Type("time 2026-12-05 06:00")
 	b.Run(2 * 60 * 60 * 1000)
 	if !b.FW.Ctrl.Standby() || b.M.BoilerTemp > 40 {
 		t.Errorf("Saturday: standby %v boiler %.1f", b.FW.Ctrl.Standby(), b.M.BoilerTemp)
@@ -308,9 +309,9 @@ func TestNoClockMeansNoScheduleButStillWorks(t *testing.T) {
 	b := NewBench()
 	b.M.NoRTC = true
 	b.PowerCycle()
-	mustContain(t, b.Type("time mon 07:00"), "error: no clock")
-	mustContain(t, b.Type("!c 99999"), "error: bad arguments")
-	mustContain(t, b.Type("time"), "--- --:--")
+	mustContain(t, b.Type("time 2026-11-30 07:00"), "error: no clock fitted")
+	mustContain(t, b.Type("!c 99999 2"), "error: bad arguments")
+	mustContain(t, b.Type("time"), "no clock")
 	benchBrew(t, b, controller.Doppio)
 	isDoppio(t, b.M.Cup)
 }
@@ -319,7 +320,7 @@ func TestNoClockMeansNoScheduleButStillWorks(t *testing.T) {
 
 func TestConsole(t *testing.T) {
 	b := NewBench()
-	b.Type("time wed 10:15")
+	b.Type("time 2026-12-02 10:15")
 	mustContain(t, b.Type("help"), "status", "sched")
 	mustContain(t, b.Type("status"), "mode idle", "boiler", "clock Wed 10:15")
 	mustContain(t, b.Type("bogus"), "error: unknown command")

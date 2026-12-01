@@ -93,18 +93,18 @@ func (w *Wiring) Write(p board.Output, high bool) {
 
 func (w *Wiring) ShiftOut(b uint8) { w.LEDs = b }
 
-func (w *Wiring) Clock() (uint16, bool) {
+func (w *Wiring) Clock() (uint32, bool) {
 	if w.M.NoRTC {
 		return 0, false
 	}
-	return w.M.Clock(), true
+	return w.M.UTC(), true
 }
 
-func (w *Wiring) SetClock(m uint16) bool {
+func (w *Wiring) SetClock(utc uint32) bool {
 	if w.M.NoRTC {
 		return false
 	}
-	w.M.SetClock(m)
+	w.M.SetUTC(utc)
 	return true
 }
 
@@ -170,11 +170,11 @@ type Bench struct {
 // NewBench builds a cold machine wired to freshly booted firmware.
 func NewBench() *Bench { return NewBenchAt(0) }
 
-// NewBenchAt is NewBench with the wall clock reading minute-of-week clock
-// at power-on.
+// NewBenchAt is NewBench with the real-time clock reading minute-of-week
+// clock of the reference week (UTC) at power-on.
 func NewBenchAt(clock uint16) *Bench {
 	b := &Bench{M: New(), E: NewEEPROM()}
-	b.M.WallStart = clock
+	b.M.UTCStart = RefMonday + uint32(clock)
 	b.W = &Wiring{M: b.M, now: &b.Now}
 	b.boot(controller.BootPowerOn)
 	return b

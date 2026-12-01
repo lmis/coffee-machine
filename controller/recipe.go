@@ -64,59 +64,117 @@ const (
 	NumRecipes
 )
 
+// MaxNameLen is the longest recipe name.
+const MaxNameLen = 12
+
 // RecipeDef describes a drink compactly; Build turns it into steps using
-// the user's preferences. Only the compact form is kept in RAM.
+// the user's preferences. Six of these sit in RAM (54 bytes); the names
+// live in EEPROM, because the controller never needs them.
 type RecipeDef struct {
-	Name  string
-	Pucks uint8 // number of 1-puck brew cycles, each into the same cup
-	Shot  int32 // deci-ml per puck at 100 % shot size
-	Water int32 // deci-ml of hot water added afterwards
+	Pucks uint8 // 1-puck brew cycles, each into the same cup (0-2)
+	Shot  int16 // deci-ml per puck at 100 % shot size
+	Water int16 // deci-ml of hot water added afterwards
+	Dose  int16 // deci-g per puck, 0 = use Prefs.Dose
+	Temp  int16 // deci-°C, 0 = use Prefs.BrewTemp
 }
 
-// Recipes is the drink menu. The chamber holds one puck, so double drinks
-// are brewed as two pucks into the same cup.
-var Recipes = [NumRecipes]RecipeDef{
-	Espresso:  {"espresso", 1, 300, 0},
-	Doppio:    {"doppio", 2, 300, 0},
-	Ristretto: {"ristretto", 1, 180, 0},
-	Lungo:     {"lungo", 1, 800, 0},
-	Americano: {"americano", 2, 300, 1200},
-	HotWater:  {"hot water", 0, 0, 2000},
+// Limits for recipe values.
+const (
+	MaxPucks           = 2
+	MinShot, MaxShot   = 100, 1500 // 10-150 ml per puck
+	MinWater, MaxWater = 100, 3000 // 10-300 ml when used
+)
+
+// DefaultRecipes is the factory menu. The chamber holds one puck, so
+// double drinks are brewed as two pucks into the same cup.
+var DefaultRecipes = [NumRecipes]RecipeDef{
+	Espresso:  {Pucks: 1, Shot: 300},
+	Doppio:    {Pucks: 2, Shot: 300},
+	Ristretto: {Pucks: 1, Shot: 180},
+	Lungo:     {Pucks: 1, Shot: 800},
+	Americano: {Pucks: 2, Shot: 300, Water: 1200},
+	HotWater:  {Water: 2000},
 }
 
+// DefaultNames are the factory names of the recipe slots.
+var DefaultNames = [NumRecipes]string{"espresso", "doppio", "ristretto", "lungo", "americano", "hot water"}
+
+// String is the factory name of a slot (the machine may have renamed it).
 func (id RecipeID) String() string {
 	if id < NumRecipes {
-		return Recipes[id].Name
+		return DefaultNames[id]
 	}
 	return "?"
 }
 
-// LookupRecipe finds a recipe by name.
+// LookupRecipe finds a slot by its factory name.
 func LookupRecipe(name string) (RecipeID, bool) {
 	for i := RecipeID(0); i < NumRecipes; i++ {
-		if Recipes[i].Name == name {
+		if DefaultNames[i] == name {
 			return i, true
 		}
 	}
 	return 0, false
 }
 
-// Build writes the steps for drink id, made to preferences p, into r.
-func Build(id RecipeID, p *Prefs, r *Recipe) {
+func clamp16(v *int16, lo, hi int16) bool {
+	switch {
+	case *v < lo:
+		*v = lo
+	case *v > hi:
+		*v = hi
+	default:
+		return false
+	}
+	return true
+}
+
+// Validate forces a recipe into safe, sensible ranges. It reports whether
+// anything changed.
+//
+//go:noinline
+func (d *RecipeDef) Validate() bool {
+	changed := false
+	if d.Pucks > MaxPucks {
+		d.Pucks, changed = MaxPucks, true
+	}
+	if d.Pucks > 0 {
+		changed = clamp16(&d.Shot, MinShot, MaxShot) || changed
+	}
+	if d.Water != 0 || d.Pucks == 0 {
+		changed = clamp16(&d.Water, MinWater, MaxWater) || changed
+	}
+	if d.Dose != 0 {
+		changed = clamp16(&d.Dose, MinDose, MaxDose) || changed
+	}
+	if d.Temp != 0 {
+		changed = clamp16(&d.Temp, MinBrewTemp, MaxBrewTemp) || changed
+	}
+	return changed
+}
+
+// Build writes the steps for recipe d, made to preferences p, into r.
+func Build(id RecipeID, d *RecipeDef, p *Prefs, r *Recipe) {
 	*r = Recipe{ID: id}
-	def := &Recipes[id]
 	n := 0
-	shot := def.Shot * p.ShotScale / 100
-	for i := uint8(0); i < def.Pucks; i++ {
-		n = r.add(n, OpHeat, p.BrewTemp)
-		n = r.add(n, OpGrind, p.Dose)
+	shot := int32(d.Shot) * p.ShotScale / 100
+	dose, temp := int32(d.Dose), int32(d.Temp)
+	if dose == 0 {
+		dose = p.Dose
+	}
+	if temp == 0 {
+		temp = p.BrewTemp
+	}
+	for i := uint8(0); i < d.Pucks; i++ {
+		n = r.add(n, OpHeat, temp)
+		n = r.add(n, OpGrind, dose)
 		n = r.add(n, OpTamp, 0)
 		n = r.add(n, OpExtract, shot)
 		n = r.add(n, OpEject, 0)
 	}
-	if def.Water > 0 {
-		n = r.add(n, OpHeat, p.BrewTemp)
-		r.add(n, OpHotWater, def.Water)
+	if d.Water > 0 {
+		n = r.add(n, OpHeat, temp)
+		r.add(n, OpHotWater, int32(d.Water))
 	}
 }
 

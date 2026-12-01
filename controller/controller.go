@@ -107,7 +107,7 @@ var DefaultConfig = Config{
 	HeatTimeoutMs:   300000,
 	CupTimeoutMs:    60000,
 	NoFlowMs:        4000,
-	ExtractMaxMs:    150000,
+	ExtractMaxMs:    240000,
 	SettleMs:        1000,
 	MinFlowProgress: 10,
 }
@@ -129,10 +129,11 @@ func (c *Config) sanitize() {
 // Controller is a tick-driven state machine. Call Tick as often as you
 // like (every 1-10 ms is good); it never blocks.
 type Controller struct {
-	cfg   Config
-	prefs Prefs
-	stats Stats
-	log   Log
+	cfg     Config
+	prefs   Prefs
+	recipes [NumRecipes]RecipeDef
+	stats   Stats
+	log     Log
 
 	mode     Mode
 	fault    Fault
@@ -190,6 +191,24 @@ func (c *Controller) Init(cfg *Config, p *Prefs) {
 	c.prefs = *p
 	c.prefs.Validate()
 	c.setpoint = c.prefs.BrewTemp
+	c.recipes = DefaultRecipes
+}
+
+// Recipes returns the recipe slots for editing in place; call
+// RecipeChanged afterwards.
+func (c *Controller) Recipes() *[NumRecipes]RecipeDef { return &c.recipes }
+
+// RecipeChanged validates slot id after an edit and logs it. It reports
+// whether any value had to be clamped.
+//
+//go:noinline
+func (c *Controller) RecipeChanged(now uint32, id RecipeID) bool {
+	if id >= NumRecipes {
+		return false
+	}
+	clamped := c.recipes[id].Validate()
+	c.event(now, EvRecipe, uint8(id), 0)
+	return clamped
 }
 
 // Mode reports the current mode.
@@ -234,10 +253,19 @@ func (c *Controller) Prefs() *Prefs { return &c.prefs }
 //
 //go:noinline
 func (c *Controller) SetPrefs(now uint32, p *Prefs) (clamped bool) {
-	clamped = p.Validate()
 	c.prefs = *p
+	return c.PrefsChanged(now)
+}
+
+// PrefsChanged validates preferences edited in place through Prefs() and
+// applies them; it reports whether any value had to be clamped. Editing in
+// place avoids copying the struct, which is costly on an 8-bit CPU.
+//
+//go:noinline
+func (c *Controller) PrefsChanged(now uint32) (clamped bool) {
+	clamped = c.prefs.Validate()
 	if !c.brewing {
-		c.setpoint = p.BrewTemp
+		c.setpoint = c.prefs.BrewTemp
 	}
 	c.event(now, EvPrefs, 0, 0)
 	return clamped
@@ -292,7 +320,7 @@ func (c *Controller) Order(now uint32, id RecipeID, in *Readings) bool {
 		return false
 	}
 	c.wake(now, ReasonButton)
-	grinds := Recipes[id].Pucks > 0
+	grinds := c.recipes[id].Pucks > 0
 	f := FaultNone
 	switch {
 	case in.WaterLow:
@@ -309,7 +337,7 @@ func (c *Controller) Order(now uint32, id RecipeID, in *Readings) bool {
 		return false
 	}
 	c.fault = FaultNone
-	Build(id, &c.prefs, &c.active)
+	Build(id, &c.recipes[id], &c.prefs, &c.active)
 	c.brewing = true
 	c.step = 0
 	c.mode = ModeBrewing

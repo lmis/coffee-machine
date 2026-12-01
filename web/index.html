@@ -163,6 +163,13 @@ canvas { width: 100%; height: 170px; display: block; }
 .bezel { background: #0d0b0a; padding: 10px; border-radius: 14px; max-width: 500px; width: 100%; margin: 0 auto; box-sizing: border-box; box-shadow: 0 6px 18px #0004; }
 .tscreen { display: block; width: 100%; aspect-ratio: 4 / 3; height: auto; border-radius: 4px; background: #1b1512; cursor: pointer; touch-action: manipulation; }
 .touch .foot { margin: 0; text-align: center; }
+.rwrap { overflow-x: auto; }
+.rtable { display: grid; grid-template-columns: 1.4em minmax(8em, 1.6fr) repeat(5, minmax(4.6em, 1fr)) auto; gap: 6px 8px; align-items: center; min-width: 640px; font-size: 13px; }
+.rtable .h { font: 600 .75rem var(--display); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.rtable input, .rtable select { width: 100%; font: 13px var(--mono); padding: 6px 7px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); min-width: 0; }
+.rtable input::placeholder { color: var(--muted); }
+.rtable .n { color: var(--muted); font-family: var(--mono); }
+.zonesel { font: 13px var(--text); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .err { border: 1px solid var(--bad); color: var(--bad); border-radius: 10px; padding: 12px; }
 .foot { color: var(--muted); font-size: 12px; }
 </style>
@@ -300,12 +307,12 @@ canvas { width: 100%; height: 170px; display: block; }
       <section class="card" aria-label="Front panel">
         <p class="label">Hard buttons on the Uno (resistor ladder)</p>
         <div class="buttons drinks">
-          <button class="btn small" id="bEspresso" data-drink="espresso">Espresso</button>
-          <button class="btn small primary" id="bDoppio" data-drink="doppio">Doppio</button>
-          <button class="btn small" id="bRistretto" data-drink="ristretto">Ristretto</button>
-          <button class="btn small" id="bLungo" data-drink="lungo">Lungo</button>
-          <button class="btn small" id="bAmericano" data-drink="americano">Americano</button>
-          <button class="btn small" id="bHotWater" data-drink="hot water">Hot water</button>
+          <button class="btn small" id="bEspresso" data-slot="0">Espresso</button>
+          <button class="btn small primary" id="bDoppio" data-slot="1">Doppio</button>
+          <button class="btn small" id="bRistretto" data-slot="2">Ristretto</button>
+          <button class="btn small" id="bLungo" data-slot="3">Lungo</button>
+          <button class="btn small" id="bAmericano" data-slot="4">Americano</button>
+          <button class="btn small" id="bHotWater" data-slot="5">Hot water</button>
           <button class="btn small power" id="bCancel">Cancel / Power</button>
         </div>
         <div class="leds" style="margin-top:14px">
@@ -415,6 +422,21 @@ canvas { width: 100%; height: 170px; display: block; }
         <button class="chip" id="skip1">Skip ahead 1 h</button>
         <button class="chip" id="skipMorning">Skip to next 06:40</button>
       </div>
+      <p class="label" style="margin-top:16px">Clock · the RTC keeps UTC, the machine applies the zone and DST</p>
+      <div class="clockline" id="date" style="margin-bottom:8px">–</div>
+      <div class="chips">
+        <button class="chip" id="tSync">Sync time from this device</button>
+        <select class="zonesel" id="zoneSel" aria-label="Time zone">
+          <option value="+00:00 none">UTC</option>
+          <option value="+00:00 eu">London · EU summer time</option>
+          <option value="+01:00 eu">Berlin, Paris · EU summer time</option>
+          <option value="+02:00 eu">Helsinki · EU summer time</option>
+          <option value="-05:00 us">New York · US summer time</option>
+          <option value="-06:00 us">Chicago · US summer time</option>
+          <option value="-08:00 us">Los Angeles · US summer time</option>
+          <option value="+09:00 none">Tokyo</option>
+        </select>
+      </div>
     </section>
 
     <section class="card" aria-label="Statistics">
@@ -423,6 +445,13 @@ canvas { width: 100%; height: 170px; display: block; }
       <dl class="kv" id="kv"></dl>
     </section>
   </div>
+
+  <section class="card" aria-label="Recipes">
+    <p class="label">Recipes · six slots in EEPROM, edited with console commands; blank dose or temperature uses the setting above</p>
+    <div class="rwrap"><div class="rtable" id="rtable">
+      <span class="h">#</span><span class="h">Name</span><span class="h">Pucks</span><span class="h">Shot ml</span><span class="h">Water ml</span><span class="h">Dose g</span><span class="h">Temp °C</span><span></span>
+    </div></div>
+  </section>
 
   <section class="card" aria-label="Serial console">
     <p class="label">Serial console · 9600 baud on the real machine, translated from its compact protocol</p>
@@ -522,7 +551,7 @@ canvas { width: 100%; height: 170px; display: block; }
     $("pistonRod").setAttribute("height", Math.max(0, 392 - top - 12));
     $("posVal").textContent = Math.round(s.brewerPos) + " %";
     // cup: espresso cup for small drinks, the same outline scaled for mugs
-    const big = s.cupVolume > 90 || ["americano", "hot water"].includes(s.recipe);
+    const big = s.cupVolume > 90 || (s.recipeId >= 0 && s.recipes[s.recipeId].water > 0);
     const cap = big ? 220 : 90;
     $("cupGroup").setAttribute("opacity", s.cupPresent ? 1 : 0);
     $("cupGhost").setAttribute("opacity", s.cupPresent ? 0 : .8);
@@ -567,10 +596,18 @@ canvas { width: 100%; height: 170px; display: block; }
     $("cHang").setAttribute("aria-pressed", s.hung);
     $("reboots").textContent = `Reboots this session: ${s.reboots} · EEPROM byte writes: ${s.eepromWrites}`;
 
+    // drink buttons and recipe editor carry the machine's names
+    document.querySelectorAll("[data-slot]").forEach((b) => {
+      const n = s.recipes[+b.dataset.slot].name;
+      if (b.textContent !== n) b.textContent = n;
+    });
+    $("date").textContent = s.date;
+    updateRecipeTable(s.recipes);
+
     // recipe progress
     if (s.steps.length) { steps = s.steps; recipeName = s.recipe; }
     if (steps.length) {
-      $("recipeLabel").textContent = "Recipe · " + recipeName;
+      $("recipeLabel").textContent = "Recipe · " + (s.recipeId >= 0 ? s.recipes[s.recipeId].name : recipeName);
       const brewing = s.mode === "brewing";
       $("steps").innerHTML = steps.map((st, i) => {
         const cls = brewing ? (i < s.step ? "done" : i === s.step ? "now" : "todo") : (s.fault === "none" ? "done" : "todo");
@@ -609,6 +646,52 @@ canvas { width: 100%; height: 170px; display: block; }
       ["Faults", st.faults.length ? st.faults.map((f) => `${f.name} ${f.n}`).join(", ") : "none"],
     ];
     $("kv").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  }
+
+  // ---- recipe editor ----
+  const FIELDS = [
+    ["name", "text"], ["pucks", "select"], ["shot", "number", 10, 1], ["water", "number", 10, 10],
+    ["dose", "number", 10, 0.5], ["temp", "number", 10, 0.5],
+  ];
+  function buildRecipeTable() {
+    const t = $("rtable");
+    for (let i = 0; i < 6; i++) {
+      const n = document.createElement("span"); n.className = "n"; n.textContent = i + 1; t.appendChild(n);
+      for (const [f, kind, , step] of FIELDS) {
+        let el;
+        if (kind === "select") {
+          el = document.createElement("select");
+          for (const v of [0, 1, 2]) { const o = document.createElement("option"); o.value = v; o.textContent = v; el.appendChild(o); }
+        } else {
+          el = document.createElement("input");
+          el.type = kind;
+          if (kind === "text") el.maxLength = 12;
+          else { el.step = step; el.min = 0; if (f === "dose" || f === "temp") el.placeholder = "default"; }
+        }
+        el.id = `r${i}${f}`;
+        el.setAttribute("aria-label", `Recipe ${i + 1} ${f}`);
+        el.addEventListener("change", () => {
+          const v = el.value.trim();
+          if (f === "name") { if (v) send(`recipe ${i + 1} name ${v}`); return; }
+          send(`recipe ${i + 1} ${f} ${v === "" ? "default" : v}`);
+        });
+        t.appendChild(el);
+      }
+      const reset = document.createElement("button");
+      reset.className = "chip"; reset.textContent = "Reset"; reset.id = `r${i}reset`;
+      reset.addEventListener("click", () => send(`recipe ${i + 1} reset`));
+      t.appendChild(reset);
+    }
+  }
+  function updateRecipeTable(rs) {
+    rs.forEach((r, i) => {
+      const vals = { name: r.name, pucks: r.pucks, shot: r.shot / 10, water: r.water / 10,
+        dose: r.dose ? r.dose / 10 : "", temp: r.temp ? r.temp / 10 : "" };
+      for (const [f] of FIELDS) {
+        const el = $(`r${i}${f}`);
+        if (el && document.activeElement !== el && String(el.value) !== String(vals[f])) el.value = vals[f];
+      }
+    });
   }
 
   // ---- chart ----
@@ -707,7 +790,10 @@ canvas { width: 100%; height: 170px; display: block; }
 
   function wire() {
     const act = (id, f) => $(id).addEventListener("click", f);
-    document.querySelectorAll("[data-drink]").forEach((b) => b.addEventListener("click", () => coffee.press(b.dataset.drink)));
+    document.querySelectorAll("[data-slot]").forEach((b) => b.addEventListener("click", () => coffee.press(+b.dataset.slot)));
+    buildRecipeTable();
+    act("tSync", () => send("time sync"));
+    $("zoneSel").addEventListener("change", (e) => send("zone " + e.target.value));
     act("bCancel", () => coffee.press("cancel"));
     act("cCup", () => coffee.setCup(!S.cupPresent));
     act("cNewCup", () => coffee.newCup());
@@ -767,7 +853,7 @@ canvas { width: 100%; height: 170px; display: block; }
       window.onCoffeeReady = () => {
         wire();
         S = coffee.state();
-        coffee.press("doppio"); // open on the interesting part
+        coffee.press(1); // open on the interesting part: a doppio
         requestAnimationFrame(frame);
       };
       go.run(instance);

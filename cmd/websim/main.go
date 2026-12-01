@@ -8,6 +8,7 @@ package main
 import (
 	"syscall/js"
 
+	"github.com/lmis/coffee-machine/board"
 	"github.com/lmis/coffee-machine/board/human"
 	"github.com/lmis/coffee-machine/controller"
 	"github.com/lmis/coffee-machine/sim"
@@ -33,9 +34,9 @@ func state() map[string]any {
 	c := fw.Ctrl
 	out := fw.Out
 	steps := []any{}
-	recipe := ""
+	recipe, recipeID := "", -1
 	if r := c.Recipe(); r != nil {
-		recipe = r.Name()
+		recipe, recipeID = board.RecipeName(b.E, int(r.ID)), int(r.ID)
 		for _, st := range r.Steps {
 			if st.Op == controller.OpEnd {
 				break
@@ -59,7 +60,21 @@ func state() map[string]any {
 	for _, sl := range p.Slots {
 		slots = append(slots, map[string]any{"days": int(sl.Days), "from": int(sl.From), "to": int(sl.To)})
 	}
+	recipes := []any{}
+	for id, d := range fw.Ctrl.Recipes() {
+		name := board.RecipeName(b.E, id)
+		human.SetRecipeName(id, name)
+		recipes = append(recipes, map[string]any{"name": name, "pucks": int(d.Pucks), "shot": int(d.Shot),
+			"water": int(d.Water), "dose": int(d.Dose), "temp": int(d.Temp)})
+	}
+	date := "no clock"
+	if !m.NoRTC {
+		date = human.LocalTime(m.UTC(), int(p.ZoneOffset), int(p.DST)) + " · " + human.Zone(int(p.ZoneOffset), int(p.DST))
+	}
 	return map[string]any{
+		"recipes":      recipes,
+		"recipeId":     recipeID,
+		"date":         date,
 		"t":            m.Time,
 		"mode":         c.Mode().String(),
 		"standby":      c.Standby(),
@@ -84,7 +99,7 @@ func state() map[string]any {
 		"cupMax":       m.Cup.MaxTemp,
 		"cupAvg":       m.Cup.AvgTemp(),
 		"spillWater":   m.SpilledWater,
-		"clock":        int(m.Clock()),
+		"clock":        int(fw.In.Clock), // local time, as the machine sees it
 		"clockOK":      !m.NoRTC,
 		"hung":         b.Hung,
 		"reboots":      b.Reboots,
@@ -205,11 +220,15 @@ func main() {
 			return ""
 		}),
 		"press": fn(func(a []js.Value) any {
-			name := a[0].String()
-			if name == "cancel" {
-				b.M.Press(controller.BtnCancel)
-			} else if id, ok := controller.LookupRecipe(name); ok {
-				b.M.Press(controller.RecipeButton(id))
+			// "cancel", or a recipe slot number 0-5.
+			if a[0].Type() == js.TypeString {
+				if name := a[0].String(); name == "cancel" {
+					b.M.Press(controller.BtnCancel)
+				} else if id, ok := controller.LookupRecipe(name); ok {
+					b.M.Press(controller.RecipeButton(id))
+				}
+			} else if id := a[0].Int(); id >= 0 && id < int(controller.NumRecipes) {
+				b.M.Press(controller.RecipeButton(controller.RecipeID(id)))
 			}
 			return nil
 		}),

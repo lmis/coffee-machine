@@ -26,7 +26,7 @@ import (
 )
 
 // Extra characters beyond printable ASCII, in glyph-table order after '~'.
-var extras = []rune{'°', '·', '–'}
+var extras = []rune{'°', '·', '–', '›'}
 
 type fontSpec struct {
 	name string

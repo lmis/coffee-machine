@@ -143,12 +143,17 @@ func TestLayoutFits(t *testing.T) {
 	if EEPROMSize > 1024 {
 		t.Fatalf("layout needs %d bytes", EEPROMSize)
 	}
-	if addrStatsA+headerSize+statsLen+1 > addrStatsB || addrStatsB+headerSize+statsLen+1 > addrFaults {
+	end := func(start int, n byte) int { return start + headerSize + int(n) + 1 }
+	if end(addrStatsA, statsLen) > addrStatsB || end(addrStatsB, statsLen) > addrFaults {
 		t.Fatalf("stats record (%d bytes) overlaps", statsLen)
 	}
-	if addrPrefs+headerSize+prefsLen+1 > addrStatsA {
-		t.Fatalf("prefs record overlaps")
+	if end(addrPrefs, prefsLen) > addrStatsA {
+		t.Fatalf("prefs record (%d bytes) overlaps", prefsLen)
 	}
+	if addrFaults+faultSlots*faultSize > addrRecipes {
+		t.Fatal("fault log overlaps recipes")
+	}
+	t.Logf("EEPROM: prefs %d, stats %d, recipes %d bytes; %d of 1024 used", prefsLen, statsLen, recipesLen, EEPROMSize)
 }
 
 func TestPrefsRoundTrip(t *testing.T) {

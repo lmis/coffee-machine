@@ -269,6 +269,8 @@ func (ft *Font) glyph(r rune) *Glyph {
 		i = 96
 	case r == '–':
 		i = 97
+	case r == '›':
+		i = 98
 	}
 	if i < 0 || i >= len(ft.Glyphs) {
 		i = '?' - 32

@@ -194,26 +194,33 @@ func (pins) ShiftOut(b uint8) {
 	ledLatch.High()
 }
 
-// Clock reads seconds..day from the DS3231 and returns minutes since
-// Monday 00:00 (the clock's day register is set with 1 = Monday).
-func (pins) Clock() (uint16, bool) {
-	var r [4]uint8
+// Clock reads the DS3231, which holds UTC, as minutes since 2000-01-01.
+// Daylight saving is applied in software (board.LocalMinutes), so the
+// clock module never needs adjusting.
+func (pins) Clock() (uint32, bool) {
+	var r [7]uint8
 	ok := twStart(rtc<<1) && twWrite(0) && twStart(rtc<<1|1)
-	for i := 0; ok && i < 4; i++ {
-		r[i], ok = twRead(i < 3)
+	for i := 0; ok && i < 7; i++ {
+		r[i], ok = twRead(i < 6)
 	}
 	twStop()
-	min, hour, day := bcd(r[1]&0x7f), bcd(r[2]&0x3f), uint16(r[3]&0x07)
-	if !ok || r[2]&0x40 != 0 || min > 59 || hour > 23 || day < 1 || day > 7 {
+	min, hour := bcd(r[1]&0x7f), bcd(r[2]&0x3f)
+	day, month, year := bcd(r[4]&0x3f), bcd(r[5]&0x1f), bcd(r[6])
+	if !ok || r[2]&0x40 != 0 || min > 59 || hour > 23 || day < 1 || day > 31 || month < 1 || month > 12 || year > 99 {
 		return 0, false // missing module, 12-hour mode or garbage
 	}
-	return (day-1)*controller.MinutesPerDay + hour*60 + min, true
+	return board.MinutesAt(int32(2000+year), int32(month), int32(day), int32(hour), int32(min)), true
 }
 
-func (pins) SetClock(m uint16) bool {
-	day, t := m/controller.MinutesPerDay, m%controller.MinutesPerDay
+// SetClock writes UTC to the DS3231.
+func (pins) SetClock(utc uint32) bool {
+	days := int32(utc / controller.MinutesPerDay)
+	t := uint16(utc % controller.MinutesPerDay)
+	y, mo, d := board.CivilFromDays(days)
 	ok := twStart(rtc<<1) && twWrite(0) &&
-		twWrite(0) && twWrite(tobcd(t%60)) && twWrite(tobcd(t/60)) && twWrite(uint8(day+1))
+		twWrite(0) && twWrite(tobcd(t%60)) && twWrite(tobcd(t/60)) &&
+		twWrite(uint8(board.Weekday(days)+1)) && twWrite(tobcd(uint16(d))) &&
+		twWrite(tobcd(uint16(mo))) && twWrite(tobcd(uint16(y-2000)))
 	twStop()
 	return ok
 }

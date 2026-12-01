@@ -18,10 +18,10 @@ var (
 	tapPower    = [2]int{57, 214}
 	tapSettings = [2]int{160, 214}
 	tapStats    = [2]int{263, 214}
-	tapDone     = [2]int{160, 218}
+	tapDone     = [2]int{160, 220}
 	tapCancel   = [2]int{160, 211}
 	tapTempUp   = [2]int{291, 48}
-	tapWarmup   = [2]int{269, 176}
+	tapWarmup   = [2]int{280, 160}
 )
 
 func tap(p *Panel, at [2]int) { p.Tap(at[0], at[1]) }

@@ -6,6 +6,7 @@ package sim
 import (
 	"math"
 
+	"github.com/lmis/coffee-machine/board"
 	"github.com/lmis/coffee-machine/controller"
 )
 
@@ -84,10 +85,10 @@ type Machine struct {
 	Time        float64 // s since start
 	PumpSeconds float64
 
-	// Wall clock: WallStart is the minute of the week at Time == 0.
-	// NoRTC simulates a board without a working real-time clock.
-	WallStart uint16
-	NoRTC     bool
+	// Real-time clock: UTCStart is UTC (minutes since 2000-01-01) at
+	// Time == 0. NoRTC simulates a board without a working clock.
+	UTCStart uint32
+	NoRTC    bool
 }
 
 // Buttons, re-exported for convenience.
@@ -106,6 +107,7 @@ func New() *Machine {
 		CupPresent: true,
 		BoilerTemp: AmbientTemp,
 		SensorTemp: AmbientTemp,
+		UTCStart:   RefMonday,
 		BrewerPos:  float64(controller.PosReceive),
 	}
 }
@@ -121,16 +123,25 @@ func (m *Machine) Held() controller.Button {
 	return controller.BtnNone
 }
 
-// Clock is the wall-clock minute of the week.
-func (m *Machine) Clock() uint16 {
-	return uint16((uint32(m.WallStart) + uint32(m.Time/60)) % controller.MinutesPerWeek)
-}
+// RefMonday is Monday 2026-11-30 00:00 UTC, the week the simulator starts
+// in by default.
+var RefMonday = board.MinutesAt(2026, 11, 30, 0, 0)
 
-// SetClock sets the wall clock so that it reads minute m now.
-func (m *Machine) SetClock(minute uint16) {
-	elapsed := uint32(m.Time/60) % controller.MinutesPerWeek
-	m.WallStart = uint16((uint32(minute) + controller.MinutesPerWeek - elapsed) % controller.MinutesPerWeek)
-}
+// UTC is the real-time clock: minutes since 2000-01-01.
+func (m *Machine) UTC() uint32 { return m.UTCStart + m.elapsedMinutes() }
+
+// SetUTC sets the real-time clock so that it reads utc now.
+func (m *Machine) SetUTC(utc uint32) { m.UTCStart = utc - m.elapsedMinutes() }
+
+// elapsedMinutes tolerates float rounding in the accumulated step time.
+func (m *Machine) elapsedMinutes() uint32 { return uint32((m.Time + 1e-6) / 60) }
+
+// Clock is the minute of the week in UTC (the controller-only harness has
+// no time zone).
+func (m *Machine) Clock() uint16 { return board.WeekMinute(m.UTC()) }
+
+// SetClock sets the clock to minute-of-week minute in the reference week.
+func (m *Machine) SetClock(minute uint16) { m.SetUTC(RefMonday + uint32(minute)) }
 
 // PlaceCup puts a fresh, empty cup under the spout.
 func (m *Machine) PlaceCup() {

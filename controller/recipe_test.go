@@ -2,29 +2,63 @@ package controller
 
 import "testing"
 
-// Every recipe, at the largest settings, must fit in the step array with
-// room for the end marker; Build would otherwise drop steps silently.
+// Every recipe, including the largest one a user can define, must fit in
+// the step array with room for the end marker; Build would otherwise drop
+// steps silently.
 func TestRecipesFit(t *testing.T) {
 	p := DefaultPrefs
 	p.ShotScale = MaxShotScale
-	for id := RecipeID(0); id < NumRecipes; id++ {
-		def := Recipes[id]
+	defs := DefaultRecipes[:]
+	defs = append(defs, RecipeDef{Pucks: MaxPucks, Shot: MaxShot, Water: MaxWater})
+	for i, def := range defs {
 		want := int(def.Pucks) * 5
 		if def.Water > 0 {
 			want += 2
 		}
 		if want >= MaxSteps {
-			t.Errorf("%s needs %d steps, only %d fit", def.Name, want, MaxSteps-1)
+			t.Errorf("recipe %d needs %d steps, only %d fit", i, want, MaxSteps-1)
 		}
 		var r Recipe
-		Build(id, &p, &r)
+		Build(0, &def, &p, &r)
 		n := 0
 		for n < MaxSteps && r.Steps[n].Op != OpEnd {
 			n++
 		}
 		if n != want {
-			t.Errorf("%s built %d steps, want %d", def.Name, n, want)
+			t.Errorf("recipe %d built %d steps, want %d", i, n, want)
 		}
+	}
+}
+
+func TestRecipeValidate(t *testing.T) {
+	d := RecipeDef{Pucks: 7, Shot: 5, Water: 9999, Dose: 300, Temp: 2000}
+	if !d.Validate() {
+		t.Fatal("expected clamping")
+	}
+	if d != (RecipeDef{Pucks: MaxPucks, Shot: MinShot, Water: MaxWater, Dose: MaxDose, Temp: MaxBrewTemp}) {
+		t.Errorf("clamped to %+v", d)
+	}
+	empty := RecipeDef{}
+	empty.Validate()
+	if empty.Water < MinWater {
+		t.Errorf("a recipe with no coffee must at least pour water: %+v", empty)
+	}
+	for _, def := range DefaultRecipes {
+		if def.Validate() {
+			t.Errorf("factory recipe %+v is out of range", def)
+		}
+	}
+}
+
+func TestRecipeUsesItsOwnDoseAndTemp(t *testing.T) {
+	var r Recipe
+	Build(0, &RecipeDef{Pucks: 1, Shot: 300, Dose: 100, Temp: 940}, &DefaultPrefs, &r)
+	if r.Steps[0].Arg != 940 || r.Steps[1].Arg != 100 {
+		t.Errorf("steps %+v", r.Steps[:2])
+	}
+	Build(0, &RecipeDef{Pucks: 1, Shot: 300}, &DefaultPrefs, &r)
+	if r.Steps[0].Arg != DefaultPrefs.BrewTemp || r.Steps[1].Arg != DefaultPrefs.Dose {
+		t.Errorf("defaults not used: %+v", r.Steps[:2])
 	}
 }
 

@@ -29,14 +29,18 @@ type Prefs struct {
 	ShotScale  int32 // percent of each recipe's standard shot volume
 	IdleOffMin int32 // minutes idle before standby, 0 = never
 	Slots      [NumSlots]Slot
+	ZoneOffset int16 // standard time, minutes east of UTC (e.g. 60 for Berlin)
+	DST        uint8 // daylight-saving rule: 0 none, 1 EU, 2 US (see board)
 }
 
 // Hard limits for preferences.
 const (
-	MinBrewTemp, MaxBrewTemp   = 850, 960
-	MinDose, MaxDose           = 70, 110 // the chamber holds 12 g
-	MinShotScale, MaxShotScale = 70, 150
-	MaxIdleOffMin              = 240
+	MinBrewTemp, MaxBrewTemp     = 850, 960
+	MinDose, MaxDose             = 70, 110 // the chamber holds 12 g
+	MinShotScale, MaxShotScale   = 70, 150
+	MaxIdleOffMin                = 240
+	MinZoneOffset, MaxZoneOffset = -720, 840
+	MaxDSTRule                   = 2
 )
 
 // DefaultPrefs is what a new or reset machine uses.
@@ -67,6 +71,15 @@ func (p *Prefs) Validate() bool {
 	changed = clamp(&p.Dose, MinDose, MaxDose) || changed
 	changed = clamp(&p.ShotScale, MinShotScale, MaxShotScale) || changed
 	changed = clamp(&p.IdleOffMin, 0, MaxIdleOffMin) || changed
+	zone := int32(p.ZoneOffset)
+	if clamp(&zone, MinZoneOffset, MaxZoneOffset) || zone%15 != 0 {
+		p.ZoneOffset = int16(zone - zone%15)
+		changed = true
+	}
+	if p.DST > MaxDSTRule {
+		p.DST = 0
+		changed = true
+	}
 	for i := range p.Slots {
 		s := &p.Slots[i]
 		if s.Days&0x80 != 0 {
