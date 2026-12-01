@@ -15,12 +15,14 @@ import (
 
 var (
 	b       *sim.Bench
+	panel   *sim.Panel
 	serialN int          // bytes of serial output already handed to the page
 	text    human.Stream // translates the machine's compact protocol
 )
 
 func reset() {
 	b = sim.NewBenchAt(7 * 60) // Monday 07:00
+	panel = sim.NewPanel(b)
 	serialN = 0
 	text = human.Stream{}
 }
@@ -145,8 +147,18 @@ func main() {
 	api := map[string]any{
 		"reset":      fn(func([]js.Value) any { reset(); return nil }),
 		"powerCycle": fn(func([]js.Value) any { b.PowerCycle(); return nil }),
-		"run":        fn(func(a []js.Value) any { b.Run(uint32(a[0].Int())); return nil }),
-		"state":      fn(func([]js.Value) any { return js.ValueOf(state()) }),
+		"run":        fn(func(a []js.Value) any { panel.Run(uint32(a[0].Int())); return nil }),
+		// screen copies the touchscreen into a Uint8Array (RGBA 320×240)
+		// and reports which screen is showing.
+		"screen": fn(func(a []js.Value) any {
+			js.CopyBytesToJS(a[0], panel.FB.Pix)
+			return panel.U.Screen()
+		}),
+		"touch": fn(func(a []js.Value) any {
+			panel.Tap(a[0].Int(), a[1].Int())
+			return nil
+		}),
+		"state": fn(func([]js.Value) any { return js.ValueOf(state()) }),
 		"sample": fn(func([]js.Value) any {
 			cmd := b.W.Commands()
 			return js.ValueOf([]any{b.M.Time, b.M.BoilerTemp, b.M.SensorTemp,
@@ -158,7 +170,22 @@ func main() {
 			if serialN > len(all) {
 				serialN = 0
 			}
-			raw := all[serialN:]
+			// Leave out replies to the touchscreen's own polling.
+			var raw string
+			pos := serialN
+			for _, r := range panel.Replies {
+				if r[1] <= pos {
+					continue
+				}
+				if r[0] > pos {
+					raw += all[pos:r[0]]
+				}
+				pos = r[1]
+			}
+			if pos < len(all) {
+				raw += all[pos:]
+			}
+			panel.Replies = panel.Replies[:0]
 			serialN = len(all)
 			return js.ValueOf([]any{text.Feed(raw), raw})
 		}),

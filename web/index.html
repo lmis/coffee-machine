@@ -159,6 +159,10 @@ canvas { width: 100%; height: 170px; display: block; }
 .termin { display: flex; gap: 8px; margin-top: 8px; }
 .termin input { flex: 1; min-width: 0; font: 13px var(--mono); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .clockline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-family: var(--mono); }
+.touch { display: grid; gap: 8px; }
+.tscreen { display: block; width: 100%; max-width: 480px; aspect-ratio: 4 / 3; height: auto; margin: 0 auto;
+  border: 10px solid #0d0b0a; border-radius: 10px; background: #1b1512; cursor: pointer; touch-action: manipulation; box-sizing: content-box; }
+.touch .foot { margin: 0; text-align: center; }
 .err { border: 1px solid var(--bad); color: var(--bad); border-radius: 10px; padding: 12px; }
 .foot { color: var(--muted); font-size: 12px; }
 </style>
@@ -288,8 +292,13 @@ canvas { width: 100%; height: 170px; display: block; }
     </section>
 
     <div class="panel">
+      <section class="card touch" aria-label="Touchscreen">
+        <p class="label">Touchscreen · Raspberry Pi Pico + 2.8″ ILI9341, talking to the Uno over serial</p>
+        <canvas class="tscreen" id="tscreen" width="320" height="240" aria-label="Touchscreen: tap to use"></canvas>
+        <p class="foot">Tap it. Same Go code as the Pico firmware, drawing into a framebuffer.</p>
+      </section>
       <section class="card" aria-label="Front panel">
-        <p class="label">Front panel</p>
+        <p class="label">Hard buttons on the Uno (resistor ladder)</p>
         <div class="buttons drinks">
           <button class="btn small" id="bEspresso" data-drink="espresso">Espresso</button>
           <button class="btn small primary" id="bDoppio" data-drink="doppio">Doppio</button>
@@ -649,6 +658,21 @@ canvas { width: 100%; height: 170px; display: block; }
     }
   }
 
+  // ---- touchscreen ----
+  const ts = $("tscreen"), tctx = ts.getContext("2d");
+  const tsBuf = new Uint8Array(320 * 240 * 4), tsImg = tctx.createImageData(320, 240);
+  function drawScreen() {
+    coffee.screen(tsBuf);
+    tsImg.data.set(tsBuf);
+    tctx.putImageData(tsImg, 0, 0);
+  }
+  ts.addEventListener("click", (e) => {
+    const r = ts.getBoundingClientRect();
+    const x = (e.clientX - r.left - ts.clientLeft) * 320 / ts.clientWidth;
+    const y = (e.clientY - r.top - ts.clientTop) * 240 / ts.clientHeight;
+    if (x >= 0 && y >= 0 && x < 320 && y < 240) { coffee.touch(Math.floor(x), Math.floor(y)); pumpSerial(); }
+  });
+
   // ---- time ----
   function advance(ms) {
     while (ms > 0) {
@@ -677,7 +701,7 @@ canvas { width: 100%; height: 170px; display: block; }
       pumpSerial();
     }
     S = coffee.state();
-    draw(S); chart(S);
+    draw(S); chart(S); drawScreen();
     requestAnimationFrame(frame);
   }
 

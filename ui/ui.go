@@ -1,0 +1,311 @@
+// Package ui is the touchscreen front end. It runs on a separate board
+// (a Raspberry Pi Pico with a 320×240 ILI9341 + XPT2046 touch panel) and
+// talks to the coffee machine's controller over the serial protocol, so
+// the safety-critical Uno stays small and unchanged. The same code renders
+// into a framebuffer in the browser test bench.
+//
+// It knows nothing about pins: feed it the bytes the machine sends, give
+// it touches in screen coordinates, send the commands it returns, and let
+// it draw on any drivers.Displayer with FillRectangle.
+package ui
+
+import (
+	"image/color"
+	"strconv"
+	"strings"
+
+	"github.com/lmis/coffee-machine/controller"
+	"tinygo.org/x/drivers"
+)
+
+// Canvas is a display the UI can draw on. *ili9341.Device implements it.
+type Canvas interface {
+	drivers.Displayer
+	FillRectangle(x, y, width, height int16, c color.RGBA) error
+}
+
+// Screen size.
+const (
+	W = 320
+	H = 240
+)
+
+// Machine is what the UI knows about the coffee machine, parsed from the
+// protocol (see board.Console).
+type Machine struct {
+	Known    bool // a status line has arrived
+	Mode     controller.Mode
+	Standby  bool
+	Fault    controller.Fault
+	Recipe   int // 255 = none
+	Op       controller.Op
+	Temp     int // deci-°C
+	Setpoint int
+	Cup      bool
+	WaterLow bool
+	BeansLow bool
+	BinFull  bool
+	Clock    int // minute of week, 65535 = none
+
+	Prefs     controller.Prefs
+	PrefsOK   bool
+	Drinks    [controller.NumRecipes]int
+	Shots     int
+	ShotSum   int // deci-s
+	TempSum   int
+	WaterDml  int
+	GroundDg  int
+	Boots     int
+	Watchdogs int
+	Faults    int
+}
+
+type screen uint8
+
+const (
+	scrHome screen = iota
+	scrSettings
+	scrStats
+)
+
+type button struct {
+	x, y, w, h int16
+	do         func()
+}
+
+// UI is the touchscreen application.
+type UI struct {
+	M Machine
+
+	scr      screen
+	partial  []byte
+	out      []string
+	buttons  []button
+	dirty    bool
+	now      uint32
+	lastPoll uint32
+	lastStat uint32
+	started  bool
+
+	recipe   controller.Recipe // the drink being made, rebuilt locally from prefs
+	stepIdx  int
+	toast    string
+	toastEnd uint32
+}
+
+// New returns a UI that will start by asking the machine for its state.
+func New() *UI {
+	u := &UI{dirty: true}
+	u.M.Recipe = 255
+	u.M.Clock = 65535
+	return u
+}
+
+// Dirty reports whether the screen needs redrawing.
+func (u *UI) Dirty() bool { return u.dirty }
+
+// Screen names the current screen (for tests and the web bench).
+func (u *UI) Screen() string {
+	switch u.scr {
+	case scrSettings:
+		return "settings"
+	case scrStats:
+		return "stats"
+	}
+	if u.brewing() {
+		return "brewing"
+	}
+	return "home"
+}
+
+func (u *UI) send(cmd string) { u.out = append(u.out, cmd) }
+
+// Tick advances the UI clock and returns the protocol commands to send to
+// the machine now.
+func (u *UI) Tick(now uint32) []string {
+	u.now = now
+	if !u.started {
+		u.started = true
+		u.send("p")
+		u.send("t")
+		u.send("s")
+		u.lastPoll = now
+	}
+	if now-u.lastPoll >= 500 {
+		u.lastPoll = now
+		u.send("s")
+	}
+	if u.scr == scrStats && now-u.lastStat >= 3000 {
+		u.lastStat = now
+		u.send("t")
+	}
+	if u.toast != "" && now > u.toastEnd {
+		u.toast = ""
+		u.dirty = true
+	}
+	out := u.out
+	u.out = nil
+	return out
+}
+
+// Feed consumes bytes received from the machine.
+func (u *UI) Feed(b []byte) {
+	for _, c := range b {
+		if c == '\n' {
+			u.line(string(u.partial))
+			u.partial = u.partial[:0]
+		} else if len(u.partial) < 160 {
+			u.partial = append(u.partial, c)
+		}
+	}
+}
+
+func atoiAll(f []string) ([]int, bool) {
+	n := make([]int, len(f))
+	for i, s := range f {
+		v, err := strconv.Atoi(s)
+		if err != nil {
+			return nil, false
+		}
+		n[i] = v
+	}
+	return n, true
+}
+
+func (u *UI) line(l string) {
+	f := strings.Fields(l)
+	if len(f) == 0 {
+		return
+	}
+	n, ok := atoiAll(f[1:])
+	if !ok {
+		return
+	}
+	m := &u.M
+	before := *m
+	switch f[0] {
+	case "S":
+		if len(n) < 14 {
+			return
+		}
+		m.Known = true
+		m.Mode, m.Standby, m.Fault = controller.Mode(n[0]), n[1] != 0, controller.Fault(n[2])
+		m.Recipe, m.Op = n[3], controller.Op(n[4])
+		m.Temp, m.Setpoint = n[5], n[6]
+		m.Cup, m.WaterLow, m.BeansLow, m.BinFull = n[8] != 0, n[9] != 0, n[10] != 0, n[11] != 0
+		m.Clock = n[12]
+		// Temperature and clock change constantly; redraw only when the
+		// shown value changes (whole degree, minute).
+		if m.Temp/10 != before.Temp/10 || m.Clock != before.Clock {
+			u.dirty = true
+		}
+		if m.Recipe != before.Recipe && m.Recipe != 255 && m.Recipe < int(controller.NumRecipes) {
+			controller.Build(controller.RecipeID(m.Recipe), &m.Prefs, &u.recipe)
+			u.stepIdx = -1
+		}
+	case "P":
+		if len(n) >= 4 {
+			m.Prefs.BrewTemp, m.Prefs.Dose, m.Prefs.ShotScale, m.Prefs.IdleOffMin = int32(n[0]), int32(n[1]), int32(n[2]), int32(n[3])
+			m.PrefsOK = true
+		}
+	case "PS":
+		if len(n) >= 4 && n[0] >= 1 && n[0] <= controller.NumSlots {
+			m.Prefs.Slots[n[0]-1] = controller.Slot{Days: uint8(n[1]), From: uint16(n[2]), To: uint16(n[3])}
+		}
+	case "T":
+		if len(n) >= 12 {
+			m.Boots, m.Watchdogs, m.Shots = n[0], n[1], n[2]
+			m.WaterDml, m.GroundDg = n[4], n[5]
+			m.ShotSum, m.TempSum = n[10], n[11]
+		}
+	case "TD":
+		for i := 0; i < len(n) && i < len(m.Drinks); i++ {
+			m.Drinks[i] = n[i]
+		}
+	case "TF":
+		m.Faults = 0
+		for _, v := range n {
+			m.Faults += v
+		}
+	case "E":
+		if len(n) >= 4 {
+			u.event(controller.EventCode(n[1]), n[2], n[3])
+		}
+		u.dirty = true
+		return
+	}
+	if *m != before {
+		// Ignore pure temperature/clock jitter, handled above.
+		t := before
+		t.Temp, t.Clock = m.Temp, m.Clock
+		if t != *m {
+			u.dirty = true
+		}
+	}
+}
+
+func (u *UI) event(code controller.EventCode, a, b int) {
+	switch code {
+	case controller.EvOrder:
+		if a < int(controller.NumRecipes) {
+			controller.Build(controller.RecipeID(a), &u.M.Prefs, &u.recipe)
+			u.M.Recipe = a
+		}
+		u.stepIdx = -1
+		u.scr = scrHome
+	case controller.EvStep:
+		u.stepIdx++
+	case controller.EvDone:
+		u.toast = controller.RecipeID(a).String() + " ready  " + deci(b) + " ml"
+		u.toastEnd = u.now + 8000
+		u.send("t")
+	case controller.EvAbort, controller.EvHalt:
+		u.toast = "stopped: " + controller.Fault(a).String()
+		u.toastEnd = u.now + 8000
+	case controller.EvRefused:
+		u.toast = "can't: " + controller.Fault(a).String()
+		u.toastEnd = u.now + 6000
+	case controller.EvPrefs:
+		u.send("p")
+	}
+	u.send("s")
+}
+
+func (u *UI) brewing() bool {
+	return u.M.Mode == controller.ModeBrewing || u.M.Mode == controller.ModeCleanup
+}
+
+// Touch handles a tap at screen coordinates.
+func (u *UI) Touch(x, y int) {
+	for _, b := range u.buttons {
+		if int16(x) >= b.x && int16(x) < b.x+b.w && int16(y) >= b.y && int16(y) < b.y+b.h {
+			b.do()
+			u.dirty = true
+			return
+		}
+	}
+}
+
+func deci(v int) string {
+	s := ""
+	if v < 0 {
+		s, v = "-", -v
+	}
+	return s + strconv.Itoa(v/10) + "." + strconv.Itoa(v%10)
+}
+
+func clockText(m int) string {
+	if m < 0 || m >= controller.MinutesPerWeek {
+		return ""
+	}
+	const days = "MonTueWedThuFriSatSun"
+	d, t := m/controller.MinutesPerDay, m%controller.MinutesPerDay
+	return days[d*3:d*3+3] + " " + two(t/60) + ":" + two(t%60)
+}
+
+func two(v int) string {
+	if v < 10 {
+		return "0" + strconv.Itoa(v)
+	}
+	return strconv.Itoa(v)
+}
