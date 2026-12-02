@@ -1,0 +1,75 @@
+> help
+status | stats | log | prefs | sched
+set temp 93.5 | set dose 9.5 | set shot 110 | set idle 30
+sched 1 weekdays 06:45 09:00 | sched 1 MTWTF-- 07:00 08:00 | sched 1 off
+time | time sync | time 2026-12-01 07:30 | time mon 07:30 (this week)
+zone +01:00 eu | zone -05:00 us | zone +09:00 none
+brew NAME | brew 1-6
+recipes | recipe 3 name Cortado | recipe 3 pucks 2 | recipe 3 shot 40 | recipe 3 water 0
+recipe 3 dose 9.5|default | recipe 3 temp 93|default | recipe 3 reset
+cancel | on | off | defaults | clear stats | clear log | stream on|off
+!<raw protocol line>
+> status
+mode idle
+boiler 20.5 C, set 92.0 | brewer 80% | cup yes | water low no | beans low no | bin full no
+clock Mon 07:00 | uptime 0 s
+> prefs
+temp 92.0 C | dose 9.0 g | shot 100% | idle 30 min | zone UTC+00:00
+sched 1 off
+sched 2 off
+sched 3 off
+sched 4 off
+> recipes
+1 Espresso: 1 puck × 30 ml · dose default · temp default
+2 Doppio: 2 pucks × 30 ml · dose default · temp default
+3 Ristretto: 1 puck × 18 ml · dose default · temp default
+4 Lungo: 1 puck × 80 ml · dose default · temp default
+5 Americano: 2 pucks × 30 ml · 120 ml hot water · dose default · temp default
+6 Hot water: 200 ml hot water
+> time
+Mon 2026-11-30 07:00 · UTC+00:00
+> stats
+shots 2 | extraction min/avg/max 25.0/25.0/25.0 s | brew temp avg 91.8 C
+water 60 ml | ground 18.0 g | pucks 2
+heater 114 s | pump 50 s | boots 1 | watchdog resets 0
+drinks 1 | Espresso 0 | Doppio 1 | Ristretto 0 | Lungo 0 | Americano 0 | Hot water 0
+faults none
+> log
+#0 boot 1 Mon 07:00 boot: power on
+> set temp 93.5
+ok
+> set dose 12
+ok, clamped to limits
+> zone +01:00 eu
+ok
+> time
+Mon 2026-11-30 08:02 · UTC+01:00 EU
+> sched 1 weekdays 06:45 09:00
+ok
+> sched
+temp 93.5 C | dose 11.0 g | shot 100% | idle 30 min | zone UTC+01:00 EU
+sched 1 MTWTF-- 06:45-09:00
+sched 2 off
+sched 3 off
+sched 4 off
+> recipe 3 name Cortado
+ok
+> recipe 3 pucks 2
+ok
+> recipe 3 shot 40
+ok
+> recipes
+1 Espresso: 1 puck × 30 ml · dose default · temp default
+2 Doppio: 2 pucks × 30 ml · dose default · temp default
+3 Cortado: 2 pucks × 40 ml · dose default · temp default
+4 Lungo: 1 puck × 80 ml · dose default · temp default
+5 Americano: 2 pucks × 30 ml · 120 ml hot water · dose default · temp default
+6 Hot water: 200 ml hot water
+> brew mocha
+error: unknown drink "mocha"
+> bogus
+error: unknown command "bogus", try help
+> status
+mode idle
+boiler 91.6 C, set 93.5 | brewer 80% | cup yes | water low no | beans low no | bin full no
+clock Mon 08:02 | uptime 173 s

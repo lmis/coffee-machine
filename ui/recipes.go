@@ -16,7 +16,7 @@ func (u *UI) recipes(f *g.Frame) {
 		f.Right(&g.Small, 286, y+19, u.size(i), cText3)
 		f.Text(&g.Medium, 296, y+19, "›", cText3)
 		id := i
-		u.addButton(0, y, W, rh, func() { u.editID = id; u.scr = scrEdit })
+		u.addButton(u.name(i), 0, y, W, rh, func() { u.editID = id; u.scr = scrEdit })
 		y += rh
 		f.Fill(16, y, W-32, 1, cHair)
 	}
@@ -90,8 +90,8 @@ func (u *UI) edit(f *g.Frame) {
 	for _, r := range rows {
 		f.Text(&g.Body, 16, y+18, r.label, cText2)
 		f.Text(&g.Medium, 136, y+18, r.value, cText)
-		u.stepper(f, 256, y+rh/2, "–", r.down)
-		u.stepper(f, 292, y+rh/2, "+", r.up)
+		u.stepper(f, 256, y+rh/2, "–", r.label+" –", r.down)
+		u.stepper(f, 292, y+rh/2, "+", r.label+" +", r.up)
 		y += rh
 		f.Fill(16, y, W-32, 1, cHair)
 	}
@@ -112,7 +112,7 @@ func (u *UI) keyboard(f *g.Frame) {
 		f.Round(x, y, w, 30, 7, cSurface, cSurface, 255)
 		f.Outline(x, y, w, 30, 7, 1, cHair)
 		f.Center(&g.Medium, x, y+20, w, label, cText)
-		u.addButton(x, y, w, 30, do)
+		u.addButton(label, x, y, w, 30, do)
 	}
 	typeRune := func(c byte) func() {
 		return func() {
@@ -154,7 +154,7 @@ func (u *UI) keyboard(f *g.Frame) {
 	key(84, 200, 152, "space", typeRune(' '))
 	f.Round(240, 200, 74, 30, 7, cAccent, cAccent, 255)
 	f.Center(&g.Medium, 240, 220, 74, "Save", cBg)
-	u.addButton(240, 200, 74, 30, func() {
+	u.addButton("Save", 240, 200, 74, 30, func() {
 		name := string(u.keys)
 		for len(name) > 0 && name[len(name)-1] == ' ' {
 			name = name[:len(name)-1]

@@ -1,0 +1,76 @@
+== slot 1
+    0.0s  order      0     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+   33.3s  shot       0   250
+   33.3s  step       5     0
+   40.1s  done       0   301
+cup 30.0 ml, 9.0 g coffee, 1 pucks, water 91.0..92.8 °C; spilled 0.00 ml, 0.00 g
+bin 1, tank 1470.0 ml, beans 241.0 g
+== slot 2
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+   33.3s  shot       1   250
+   33.3s  step       5     0
+   40.1s  step       1   920
+   40.1s  step       2    90
+   46.1s  step       3     0
+   47.4s  step       4   300
+   73.5s  shot       1   250
+   73.5s  step       5     0
+   80.3s  done       1   602
+cup 60.1 ml, 18.0 g coffee, 2 pucks, water 91.0..92.8 °C; spilled 0.00 ml, 0.00 g
+bin 2, tank 1439.9 ml, beans 232.0 g
+== slot 3
+    0.0s  order      2     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   180
+   23.3s  shot       2   149
+   23.3s  step       5     0
+   30.1s  done       2   180
+cup 18.0 ml, 9.0 g coffee, 1 pucks, water 91.0..92.8 °C; spilled 0.00 ml, 0.00 g
+bin 1, tank 1482.0 ml, beans 241.0 g
+== slot 4
+    0.0s  order      3     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   800
+   75.0s  shot       3   666
+   75.0s  step       5     0
+   81.8s  done       3   801
+cup 80.0 ml, 9.0 g coffee, 1 pucks, water 91.0..92.8 °C; spilled 0.00 ml, 0.00 g
+bin 1, tank 1420.0 ml, beans 241.0 g
+== slot 5
+    0.0s  order      4     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+   33.3s  shot       4   250
+   33.3s  step       5     0
+   40.1s  step       1   920
+   40.1s  step       2    90
+   46.1s  step       3     0
+   47.4s  step       4   300
+   73.5s  shot       4   250
+   73.5s  step       5     0
+   80.3s  step       1   920
+   80.3s  step       6  1200
+  114.4s  done       4  1802
+cup 180.2 ml, 18.0 g coffee, 2 pucks, water 88.0..92.8 °C; spilled 0.00 ml, 0.00 g
+bin 2, tank 1319.8 ml, beans 232.0 g
+== slot 6
+    0.0s  order      5     0
+    0.0s  step       1   920
+    0.0s  step       6  2000
+   58.4s  done       5  2000
+cup 199.9 ml, 0.0 g coffee, 0 pucks, water 88.1..92.3 °C; spilled 0.00 ml, 0.00 g
+bin 0, tank 1300.1 ml, beans 250.0 g

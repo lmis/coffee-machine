@@ -1,0 +1,98 @@
+== fresh
+> s
+S 0 0 0 255 0 205 920 80 1 0 0 0 420 0
+K
+> p
+P 920 90 100 30 0 0
+PS 1 0 0 0
+PS 2 0 0 0
+PS 3 0 0 0
+PS 4 0 0 0
+K
+> r
+R 0 1 300 0 0 0 Espresso
+R 1 2 300 0 0 0 Doppio
+R 2 1 180 0 0 0 Ristretto
+R 3 1 800 0 0 0 Lungo
+R 4 2 300 1200 0 0 Americano
+R 5 0 0 2000 0 0 Hot water
+K
+> t
+T 1 0 0 0 0 0 0 0 0 0 0 0
+TD 0 0 0 0 0 0
+TF 0 0 0 0 0 0 0 0 0 0
+K
+> l
+L 0 1 420 1 0
+K
+> c
+C 420 14155620 0 0 0
+K
+> P 0 935
+K
+> P 3 45
+K
+> P 4 60
+K
+> P 5 1
+K
+> S 1 31 405 540
+K
+> W 2 0 2
+K
+> W 2 1 400
+K
+> N 2 Cortado
+K
+> F 5
+K
+== after a doppio, edits and a no-cup abort
+> s
+S 0 0 4 255 0 931 935 80 0 0 0 0 484 249
+K
+> p
+P 935 90 100 45 60 1
+PS 1 31 405 540
+PS 2 0 0 0
+PS 3 0 0 0
+PS 4 0 0 0
+K
+> r
+R 0 1 300 0 0 0 Espresso
+R 1 2 300 0 0 0 Doppio
+R 2 2 400 0 0 0 Cortado
+R 3 1 800 0 0 0 Lungo
+R 4 2 300 1200 0 0 Americano
+R 5 0 0 2000 0 0 Hot water
+K
+> t
+T 1 0 2 3 602 270 120 50 250 250 500 1836
+TD 0 1 0 0 0 0
+TF 0 0 0 1 0 0 0 0 0 0
+K
+> l
+L 0 1 420 1 0
+L 1 1 484 7 4
+K
+> c
+C 484 14155624 60 1 0
+K
+== errors
+> q
+X 1
+> b 6
+X 2
+> P 6 1
+X 2
+> P 0 1500
+K 1
+> S 9 1 1 2
+X 2
+> N 7 x
+X 2
+> W 0 9 1
+X 2
+> c -1
+X 2
+> o
+X 2

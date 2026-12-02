@@ -180,28 +180,28 @@ func main() {
 		}),
 		// serialRead returns new serial output, translated to readable text.
 		"serialRead": fn(func([]js.Value) any {
-			all := b.Serial.String()
+			all := b.Serial.Bytes() // no copy: the log grows all session
 			if serialN > len(all) {
 				serialN = 0
 			}
 			// Leave out replies to the touchscreen's own polling.
-			var raw string
+			var raw []byte
 			pos := serialN
 			for _, r := range panel.Replies {
 				if r[1] <= pos {
 					continue
 				}
 				if r[0] > pos {
-					raw += all[pos:r[0]]
+					raw = append(raw, all[pos:r[0]]...)
 				}
 				pos = r[1]
 			}
 			if pos < len(all) {
-				raw += all[pos:]
+				raw = append(raw, all[pos:]...)
 			}
 			panel.Replies = panel.Replies[:0]
 			serialN = len(all)
-			return text.Feed(raw)
+			return text.Feed(string(raw))
 		}),
 		// serial sends a readable command; the reply is already on the
 		// serial stream, so the page picks it up with serialRead.

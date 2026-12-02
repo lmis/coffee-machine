@@ -72,6 +72,7 @@ const (
 )
 
 type button struct {
+	label      string // what the button says, for tests and accessibility
 	x, y, w, h int16
 	do         func()
 }
@@ -332,6 +333,26 @@ func (u *UI) build() {
 
 func (u *UI) brewing() bool {
 	return u.M.Mode == controller.ModeBrewing || u.M.Mode == controller.ModeCleanup
+}
+
+// Labels lists the buttons on the current screen, as last drawn.
+func (u *UI) Labels() []string {
+	l := make([]string, len(u.buttons))
+	for i, b := range u.buttons {
+		l[i] = b.label
+	}
+	return l
+}
+
+// Find returns the centre of the button labelled label on the current
+// screen, as last drawn.
+func (u *UI) Find(label string) (x, y int, ok bool) {
+	for _, b := range u.buttons {
+		if b.label == label {
+			return int(b.x + b.w/2), int(b.y + b.h/2), true
+		}
+	}
+	return 0, 0, false
 }
 
 // Touch handles a tap at screen coordinates.

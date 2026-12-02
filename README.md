@@ -25,7 +25,7 @@ simulated pins, EEPROM, clock and serial port.
 ```sh
 web/build.sh && python3 -m http.server -d web 8000   # the browser bench: open http://localhost:8000
 go run ./cmd/coffeesim -drink americano              # watch a drink in the terminal
-go test ./...                                        # 90 tests, a few seconds
+go test ./...                                        # unit tests and the behaviour spec, about 30 s
 ```
 
 In the browser bench:
@@ -37,6 +37,39 @@ In the browser bench:
 CI runs the tests, builds both firmwares with TinyGo on every push, and
 checks that the generated touchscreen assets are up to date.
 
+## Behaviour spec
+
+`spec/` pins down what the machine does, so the implementation behind it can
+be refactored, rewritten or replaced:
+
+```sh
+go test ./spec                       # the whole spec, about 30 s
+go test ./spec -run Golden -update   # accept an intended change, then review git diff spec/testdata
+```
+
+- **Observed only at the edges.** The tests check:
+  - what ends up in the cup, temperatures, spills, supplies and the output pins
+  - the front-panel lights
+  - the serial protocol between the two boards (exact)
+  - the console
+  - the touchscreen, by button label
+  - persistence through power cuts, the watchdog, the clock and DST
+- **One adapter.** `spec/rig_test.go` is the only file that knows how the
+  current code is built. To test a rewrite, reimplement `Rig` on top of it
+  and leave the other files alone.
+- **Two layers:**
+  - semantic tests with tolerances (`spec_*_test.go`, about 120 cases)
+  - golden transcripts of canonical sessions (`spec/testdata/`) that fail on
+    any change
+- **Not locked, on purpose:**
+  - what the firmware reports before its first 10 ms tick after power-on
+  - sub-tick timing
+  - how often the touchscreen polls
+  - the touchscreen's layout, colours and on-screen text other than button labels
+  - protocol lines longer than 40 characters
+  - the simulator's own physics constants, which are the test world rather
+    than the machine
+
 ## Layout
 
 | Package | Runs on | What |
@@ -46,6 +79,7 @@ checks that the generated touchscreen assets are up to date.
 | `board/human` | desktop, browser | Translates readable commands (`set temp 93.5`) to the compact protocol and the replies back to text. |
 | `firmware/arduino` | Arduino | Pin map, watchdog, EEPROM and DS3231 clock drivers. |
 | `sim` | desktop | Physics of boiler, pump, grinder, brewer, cup; fault injection; `Bench` runs the whole firmware on simulated pins, EEPROM, clock and watchdog. Every test and both front ends use it. |
+| `spec` | desktop | The behaviour spec: integration tests at the machine's edges, plus golden transcripts. |
 | `cmd/coffeesim` | desktop | Terminal simulator. |
 | `cmd/coffeeterm` | desktop | Serial terminal for a real machine. |
 | `ui` | Pico, browser | The touchscreen app: parses the protocol, lays out screens, turns taps into commands. |
@@ -316,4 +350,4 @@ by timing a known dose on a scale.
 ## Screenshots
 
 All in `docs/screens/`. The touchscreen ones regenerate with
-`SCREENSHOTS=$PWD/docs/screens go test ./sim ./ui/gfx`.
+`SCREENSHOTS=$PWD/docs/screens go test ./spec ./ui/gfx`.

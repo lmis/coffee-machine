@@ -1,0 +1,103 @@
+== no water
+    0.0s  refused    1     1
+cup 0.0 ml, 0.0 g coffee, 0 pucks, water 0.0..0.0 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 1 brewer 80; bin 0
+== no beans
+    0.0s  refused    2     1
+cup 0.0 ml, 0.0 g coffee, 0 pucks, water 0.0..0.0 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 2 brewer 80; bin 0
+== bin full
+    0.0s  refused    3     1
+cup 0.0 ml, 0.0 g coffee, 0 pucks, water 0.0..0.0 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 3 brewer 80; bin 10
+== no cup
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+   67.3s  abort      4     0
+   74.1s  cleaned    0     0
+cup 0.0 ml, 0.0 g coffee, 0 pucks, water 0.0..0.0 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 4 brewer 80; bin 1
+== cup pulled and returned
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+   38.3s  shot       1   250
+   38.3s  step       5     0
+   45.1s  step       1   920
+   45.1s  step       2    90
+   51.1s  step       3     0
+   52.4s  step       4   300
+   78.5s  shot       1   250
+   78.5s  step       5     0
+   85.3s  done       1   602
+cup 60.1 ml, 18.0 g coffee, 2 pucks, water 91.0..92.8 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 0 brewer 80; bin 2
+== tank runs dry
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+   18.9s  abort      1     0
+   25.7s  cleaned    0     0
+cup 10.0 ml, 9.0 g coffee, 1 pucks, water 91.0..92.8 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 1 brewer 80; bin 1
+== beans run out
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    2.0s  abort      2     0
+    8.4s  cleaned    0     0
+cup 0.0 ml, 0.0 g coffee, 0 pucks, water 0.0..0.0 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 2 brewer 80; bin 1
+== cancel
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+   15.7s  abort     10     0
+   22.4s  cleaned    0     0
+cup 10.0 ml, 9.0 g coffee, 1 pucks, water 91.0..92.8 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 10 brewer 80; bin 1
+== pump dead
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+   11.3s  abort      7     0
+   18.1s  cleaned    0     0
+cup 0.0 ml, 0.0 g coffee, 0 pucks, water 0.0..0.0 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 7 brewer 80; bin 1
+== heater dead
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+    7.3s  step       4   300
+  247.3s  abort      7     0
+  254.1s  cleaned    0     0
+cup 12.1 ml, 9.0 g coffee, 1 pucks, water 88.5..91.7 °C; spilled 0.00 ml, 0.00 g
+mode 0 fault 7 brewer 80; bin 1
+== brewer stuck
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    6.0s  step       3     0
+   16.0s  abort      5     0
+   26.1s  halt       5     0
+cup 0.0 ml, 0.0 g coffee, 0 pucks, water 0.0..0.0 °C; spilled 0.00 ml, 0.00 g
+mode 3 fault 5 brewer 80; bin 0
+== thermistor unplugged
+    0.0s  order      1     0
+    0.0s  step       1   920
+    0.0s  step       2    90
+    2.1s  halt       9     0
+cup 0.0 ml, 0.0 g coffee, 0 pucks, water 0.0..0.0 °C; spilled 0.00 ml, 0.00 g
+mode 3 fault 9 brewer 80; bin 0

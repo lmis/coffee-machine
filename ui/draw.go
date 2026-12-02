@@ -56,8 +56,8 @@ func (u *UI) Draw(f *g.Frame) bool {
 	return true
 }
 
-func (u *UI) addButton(x, y, w, h int, do func()) {
-	u.buttons = append(u.buttons, button{int16(x), int16(y), int16(w), int16(h), do})
+func (u *UI) addButton(label string, x, y, w, h int, do func()) {
+	u.buttons = append(u.buttons, button{label, int16(x), int16(y), int16(w), int16(h), do})
 }
 
 // outlined draws a hairline pill button and registers it.
@@ -65,7 +65,7 @@ func (u *UI) outlined(f *g.Frame, x, y, w, h int, label string, edge, fg g.Color
 	f.Round(x, y, w, h, h/2, cSurface, cSurface, 255)
 	f.Outline(x, y, w, h, h/2, 1, edge)
 	f.Center(&g.Medium, x, y+h/2+5, w, label, fg)
-	u.addButton(x, y, w, h, do)
+	u.addButton(label, x, y, w, h, do)
 }
 
 // ---- header ----
@@ -147,7 +147,7 @@ func (u *UI) home(f *g.Frame) {
 		f.Center(&g.Medium, x, y+46, tw, u.name(int(i)), name)
 		f.Center(&g.Small, x, y+59, tw, u.size(int(i)), sub)
 		id := i
-		u.addButton(x, y, tw, th, func() { u.send("b " + strconv.Itoa(int(id))) })
+		u.addButton(u.name(int(id)), x, y, tw, th, func() { u.send("b " + strconv.Itoa(int(id))) })
 	}
 
 	// Dock: three quiet text buttons on a hairline.
@@ -176,7 +176,7 @@ func (u *UI) dock(f *g.Frame, x, y int, ic *g.Icon, label string, do func()) {
 	tx := x + (w-tw)/2
 	f.Icon(ic, tx, y+7, cText2)
 	f.Text(&g.Body, tx+ic.W+6, y+22, label, cText2)
-	u.addButton(x, y, w, H-y, do)
+	u.addButton(label, x, y, w, H-y, do)
 }
 
 // banner shows a short message as a hairline pill under the header.
@@ -330,10 +330,10 @@ func (u *UI) settings(f *g.Frame) {
 		f.Text(&g.Body, 16, y+19, r.label, cText2)
 		f.Text(&g.Medium, 148, y+19, r.value, cText)
 		field, v, step := r.field, r.v, r.step
-		u.stepper(f, 256, y+rh/2, "–", func() {
+		u.stepper(f, 256, y+rh/2, "–", r.label+" –", func() {
 			u.send("P " + strconv.Itoa(field) + " " + strconv.Itoa(int(max(v-step, 0))))
 		})
-		u.stepper(f, 292, y+rh/2, "+", func() {
+		u.stepper(f, 292, y+rh/2, "+", r.label+" +", func() {
 			u.send("P " + strconv.Itoa(field) + " " + strconv.Itoa(int(v+step)))
 		})
 		y += rh
@@ -352,7 +352,7 @@ func (u *UI) settings(f *g.Frame) {
 	}
 	f.Round(266, y+5, 38, 18, 9, track, track, 255)
 	f.Circle(knob, float32(y)+14, 6.5, kc)
-	u.addButton(250, y, 62, rh, func() {
+	u.addButton("Warm up", 250, y, 62, rh, func() {
 		if on {
 			u.send("S 1 0 0 0")
 		} else {
@@ -363,16 +363,17 @@ func (u *UI) settings(f *g.Frame) {
 	f.Fill(16, y, W-32, 1, cHair)
 	f.Text(&g.Body, 16, y+19, "Recipes", cText2)
 	f.Right(&g.Medium, 304, y+19, "Edit  ›", cText)
-	u.addButton(0, y, W, rh, func() { u.scr = scrRecipes; u.send("r") })
+	u.addButton("Recipes", 0, y, W, rh, func() { u.scr = scrRecipes; u.send("r") })
 	u.outlined(f, 12, 206, W-24, 28, "Done", cHair2, cText, func() { u.scr = scrHome })
 }
 
-// stepper draws a round hairline +/– button centred at (cx, cy).
-func (u *UI) stepper(f *g.Frame, cx, cy int, label string, do func()) {
+// stepper draws a round hairline +/– button centred at (cx, cy); name
+// labels it for Find, e.g. "Temperature +".
+func (u *UI) stepper(f *g.Frame, cx, cy int, label, name string, do func()) {
 	f.Circle(float32(cx), float32(cy), 13, cSurface)
 	f.Outline(cx-13, cy-13, 26, 26, 13, 1, cHair2)
 	f.Center(&g.Title, cx-13, cy+6, 26, label, cText)
-	u.addButton(cx-17, cy-16, 34, 32, do)
+	u.addButton(name, cx-17, cy-16, 34, 32, do)
 }
 
 func idleText(m int32) string {

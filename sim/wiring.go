@@ -205,7 +205,7 @@ func (b *Bench) Raw(line string) string {
 		b.FW.Input(line[i])
 	}
 	b.FW.Input('\n')
-	return b.Serial.String()[start:]
+	return string(b.Serial.Bytes()[start:])
 }
 
 // Type sends a readable command, translated by package human, and returns
