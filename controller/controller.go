@@ -175,13 +175,6 @@ type Controller struct {
 	drinksMade uint32
 }
 
-// New returns a controller with the given calibration and preferences.
-func New(cfg Config, p Prefs) *Controller {
-	c := &Controller{}
-	c.Init(&cfg, &p)
-	return c
-}
-
 // Init prepares a controller in place, without allocating; the firmware
 // keeps it in static memory.
 func (c *Controller) Init(cfg *Config, p *Prefs) {
@@ -248,15 +241,6 @@ func (c *Controller) DrinksMade() uint32 { return c.drinksMade }
 // Prefs returns the current preferences. Copy them before changing.
 func (c *Controller) Prefs() *Prefs { return &c.prefs }
 
-// SetPrefs validates and applies new preferences. It reports whether any
-// value had to be clamped.
-//
-//go:noinline
-func (c *Controller) SetPrefs(now uint32, p *Prefs) (clamped bool) {
-	c.prefs = *p
-	return c.PrefsChanged(now)
-}
-
 // PrefsChanged validates preferences edited in place through Prefs() and
 // applies them; it reports whether any value had to be clamped. Editing in
 // place avoids copying the struct, which is costly on an 8-bit CPU.
@@ -273,9 +257,6 @@ func (c *Controller) PrefsChanged(now uint32) (clamped bool) {
 
 // Stats returns the lifetime counters.
 func (c *Controller) Stats() *Stats { return &c.stats }
-
-// SetStats restores counters loaded from storage.
-func (c *Controller) SetStats(s *Stats) { c.stats = *s }
 
 // Log returns the event log.
 func (c *Controller) Log() *Log { return &c.log }

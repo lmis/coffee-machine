@@ -78,27 +78,6 @@ func (f *Frame) Fill(x, y, w, h int, c Color) {
 	}
 }
 
-// bayer is a 4×4 ordered-dither matrix, scaled to 0..7.
-var bayer = [16]uint8{0, 4, 1, 5, 6, 2, 7, 3, 1, 5, 0, 4, 7, 3, 6, 2}
-
-// Backdrop paints a full-quality vertical gradient between two 24-bit
-// colours, dithered so dark tones don't band in 16-bit colour.
-func (f *Frame) Backdrop(x, y, w, h int, top, bottom uint32) {
-	tr, tg, tb := int(top>>16&255), int(top>>8&255), int(top&255)
-	br, bg, bb := int(bottom>>16&255), int(bottom>>8&255), int(bottom&255)
-	for yy := max(y, 0); yy < min(y+h, H); yy++ {
-		t := (yy - y) * 256 / max(h-1, 1)
-		r := tr*256 + (br-tr)*t
-		g := tg*256 + (bg-tg)*t
-		b := tb*256 + (bb-tb)*t
-		for xx := max(x, 0); xx < min(x+w, W); xx++ {
-			d := int(bayer[(yy&3)*4+(xx&3)]) * 32 // 0..224 in 1/256 units
-			rr, gg, bb2 := min((r+d*8)>>8, 255), min((g+d*4)>>8, 255), min((b+d*8)>>8, 255)
-			f.Pix[yy*W+xx] = uint16(RGB(uint8(rr), uint8(gg), uint8(bb2)))
-		}
-	}
-}
-
 // Gradient paints a rectangle shading from top colour c0 to bottom c1.
 func (f *Frame) Gradient(x, y, w, h int, c0, c1 Color) {
 	for yy := 0; yy < h; yy++ {

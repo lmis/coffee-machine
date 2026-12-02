@@ -86,7 +86,6 @@ func state() map[string]any {
 		"setpoint":     float64(c.Setpoint()) / 10,
 		"drinks":       int(c.DrinksMade()),
 		"boilerTemp":   m.BoilerTemp,
-		"sensorTemp":   m.SensorTemp,
 		"tank":         m.Tank,
 		"hopper":       m.Hopper,
 		"bin":          m.BinPucks,
@@ -98,8 +97,6 @@ func state() map[string]any {
 		"cupCoffee":    m.Cup.Coffee,
 		"cupMin":       m.Cup.MinTemp,
 		"cupMax":       m.Cup.MaxTemp,
-		"cupAvg":       m.Cup.AvgTemp(),
-		"spillWater":   m.SpilledWater,
 		"clock":        int(fw.In.Clock), // local time, as the machine sees it
 		"clockOK":      !m.NoRTC,
 		"hung":         b.Hung,
@@ -111,7 +108,6 @@ func state() map[string]any {
 			"grinder":  b.W.Commands().Grinder,
 			"pump":     b.W.Commands().Pump,
 			"valve":    b.W.Commands().BrewValve,
-			"motor":    int(b.W.Commands().BrewerMotor),
 			"ready":    out.LedReady,
 			"busy":     out.LedBusy,
 			"error":    out.LedError,
@@ -182,7 +178,7 @@ func main() {
 			return js.ValueOf([]any{b.M.Time, b.M.BoilerTemp, b.M.SensorTemp,
 				float64(b.FW.Ctrl.Setpoint()) / 10, cmd.Pump && cmd.BrewValve, b.FW.Ctrl.Standby()})
 		}),
-		// serialRead returns new output as readable text and as raw protocol.
+		// serialRead returns new serial output, translated to readable text.
 		"serialRead": fn(func([]js.Value) any {
 			all := b.Serial.String()
 			if serialN > len(all) {
@@ -205,7 +201,7 @@ func main() {
 			}
 			panel.Replies = panel.Replies[:0]
 			serialN = len(all)
-			return js.ValueOf([]any{text.Feed(raw), raw})
+			return text.Feed(raw)
 		}),
 		// serial sends a readable command; the reply is already on the
 		// serial stream, so the page picks it up with serialRead.

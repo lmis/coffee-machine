@@ -108,7 +108,8 @@ func TestSchedule(t *testing.T) {
 func TestConfigSanitizeAvoidsDivideByZero(t *testing.T) {
 	cfg := DefaultConfig
 	cfg.GrindRate = 0
-	c := New(cfg, DefaultPrefs)
+	var c Controller
+	c.Init(&cfg, &DefaultPrefs)
 	if c.cfg.GrindRate <= 0 {
 		t.Fatal("zero grind rate accepted")
 	}

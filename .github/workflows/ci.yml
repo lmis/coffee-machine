@@ -19,7 +19,7 @@ jobs:
       - run: go run ./cmd/coffeesim
       - run: GOOS=js GOARCH=wasm go vet ./cmd/websim && web/build.sh
 
-  arduino:
+  firmware:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,14 +29,13 @@ jobs:
       - uses: acifani/setup-tinygo@v2
         with:
           tinygo-version: "0.37.0"
-      - run: sudo apt-get update && sudo apt-get install -y gcc-avr avr-libc
       - name: Build for Arduino Uno
         run: tinygo build -target=arduino -gc=none -size=short -o coffee-machine.hex ./firmware/arduino
       - name: Build touchscreen for Raspberry Pi Pico
         run: tinygo build -target=pico -size=short -o touchscreen.uf2 ./firmware/touch-pico
       - uses: actions/upload-artifact@v4
         with:
-          name: coffee-machine-uno
+          name: firmware
           path: |
             coffee-machine.hex
             touchscreen.uf2

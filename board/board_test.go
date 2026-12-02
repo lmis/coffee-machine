@@ -198,7 +198,9 @@ func TestPrefsOutOfRangeAreClamped(t *testing.T) {
 
 func TestStatsAlternateSlotsAndSurviveTornWrite(t *testing.T) {
 	m := newMem()
-	st, s := LoadStats(m)
+	st := &StatsStore{e: m}
+	var s controller.Stats
+	st.Load(&s)
 	if s != (controller.Stats{}) {
 		t.Fatal("blank EEPROM should give zero stats")
 	}
@@ -206,7 +208,8 @@ func TestStatsAlternateSlotsAndSurviveTornWrite(t *testing.T) {
 		s.Shots = uint32(i)
 		st.Save(&s)
 	}
-	_, got := LoadStats(m)
+	var got controller.Stats
+	(&StatsStore{e: m}).Load(&got)
 	if got.Shots != 5 {
 		t.Fatalf("loaded shots %d, want 5", got.Shots)
 	}
@@ -218,7 +221,7 @@ func TestStatsAlternateSlotsAndSurviveTornWrite(t *testing.T) {
 		newest = addrStatsB
 	}
 	m.b[newest+headerSize+10] ^= 0xff
-	_, got = LoadStats(m)
+	(&StatsStore{e: m}).Load(&got)
 	if got.Shots != 5 {
 		t.Errorf("after torn write got shots %d, want the previous 5", got.Shots)
 	}
@@ -226,20 +229,24 @@ func TestStatsAlternateSlotsAndSurviveTornWrite(t *testing.T) {
 
 func TestFaultLogRing(t *testing.T) {
 	m := newMem()
-	l := OpenFaultLog(m)
+	var l FaultLog
+	l.Open(m)
 	for i := 0; i < 20; i++ {
 		l.Append(uint16(i), 100, controller.EvAbort, uint8(i))
 	}
-	l = OpenFaultLog(m) // as after a reboot
+	l.Open(m) // as after a reboot
 	var got []uint8
-	l.Each(func(e FaultEntry) { got = append(got, e.A) })
+	for seq := l.First(); seq < l.End(); seq++ {
+		if e, ok := l.Get(seq); ok {
+			got = append(got, e.A)
+		}
+	}
 	if len(got) != faultSlots || got[0] != 4 || got[len(got)-1] != 19 {
 		t.Fatalf("got %v", got)
 	}
 	l.Clear()
-	n := 0
-	OpenFaultLog(m).Each(func(FaultEntry) { n++ })
-	if n != 0 {
+	l.Open(m)
+	if n := int(l.End() - l.First()); n != 0 {
 		t.Errorf("%d entries after clear", n)
 	}
 }

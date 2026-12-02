@@ -25,7 +25,7 @@ simulated pins, EEPROM, clock and serial port.
 ```sh
 web/build.sh && python3 -m http.server -d web 8000   # the browser bench: open http://localhost:8000
 go run ./cmd/coffeesim -drink americano              # watch a drink in the terminal
-go test ./...                                        # 90+ tests, about 2 s
+go test ./...                                        # 90 tests, a few seconds
 ```
 
 In the browser bench:
@@ -45,11 +45,11 @@ checks that the generated touchscreen assets are up to date.
 | `board` | Arduino + desktop | Electrical layer and main loop: sensor decoding, resistor-ladder buttons, EEPROM persistence, compact serial protocol, watchdog kicks. All behind a small `Pins` interface. |
 | `board/human` | desktop, browser | Translates readable commands (`set temp 93.5`) to the compact protocol and the replies back to text. |
 | `firmware/arduino` | Arduino | Pin map, watchdog, EEPROM and DS3231 clock drivers. |
-| `sim` | desktop | Physics of boiler, pump, grinder, brewer, cup; fault injection; `Harness` (controller only) and `Bench` (whole firmware on simulated pins, EEPROM, clock and watchdog). |
+| `sim` | desktop | Physics of boiler, pump, grinder, brewer, cup; fault injection; `Bench` runs the whole firmware on simulated pins, EEPROM, clock and watchdog. Every test and both front ends use it. |
 | `cmd/coffeesim` | desktop | Terminal simulator. |
 | `cmd/coffeeterm` | desktop | Serial terminal for a real machine. |
 | `ui` | Pico, browser | The touchscreen app: parses the protocol, lays out screens, turns taps into commands. |
-| `ui/gfx` | Pico, browser | Anti-aliased renderer into a 320×240 RGB565 frame: hairline outlines, rounded shapes, rings, dithered backdrops, 4-bit alpha text and icons. |
+| `ui/gfx` | Pico, browser | Anti-aliased renderer into a 320×240 RGB565 frame: hairline outlines, rounded shapes, rings, 4-bit alpha text and icons. |
 | `firmware/touch-pico` | Pico | Display (ILI9341 over SPI), touch (XPT2046) and UART wiring; sends only changed rows to the panel. |
 | `cmd/fontgen` | desktop | Pre-renders the Go fonts and the line icons (signed distance functions) into `ui/gfx/assets.bin`. |
 | `cmd/websim`, `web/` | browser | The test bench page: firmware, touchscreen and physics compiled to WebAssembly. |
@@ -70,8 +70,7 @@ dots and outlines.
 
 Rendering happens in RAM on the Pico. Text is anti-aliased from glyphs
 pre-rendered out of the Go fonts, and icons are drawn at build time from
-signed distance functions. The backdrop is dithered against 16-bit banding,
-and only rows that changed are sent over SPI.
+signed distance functions. Only rows that changed are sent over SPI.
 
 | | |
 |---|---|
@@ -316,10 +315,5 @@ by timing a known dose on a scale.
 
 ## Screenshots
 
-All in `docs/screens/`, captured from the browser test bench and the
-terminal: doppio brewing and done, americano, settings and the console,
-custom doppio, stats and the fault log, overnight standby and the scheduled
-wake-up, firmware crash and watchdog recovery, runaway heating without a
-watchdog, a phone-width abort when the tank runs dry, the Uno build fitting
-its memory, the test run, the terminal simulator, and the touchscreen on
-its own and inside the web bench.
+All in `docs/screens/`. The touchscreen ones regenerate with
+`SCREENSHOTS=$PWD/docs/screens go test ./sim ./ui/gfx`.

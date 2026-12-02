@@ -84,7 +84,7 @@ func TestCorruptRecipesFallBackToFactory(t *testing.T) {
 	if got := board.RecipeName(b.E, 0); got != "Espresso" {
 		t.Errorf("name %q after corruption", got)
 	}
-	benchBrew(t, b, controller.Doppio)
+	brew(t, b, controller.RecipeButton(controller.Doppio))
 	isDoppio(t, b.M.Cup)
 }
 

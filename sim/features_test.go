@@ -26,7 +26,7 @@ func TestEveryRecipe(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.id.String(), func(t *testing.T) {
-			h := NewHarness()
+			h := NewBench()
 			brew(t, h, controller.RecipeButton(c.id))
 			cup := h.M.Cup
 			if math.Abs(cup.Volume-c.ml) > 2 || math.Abs(cup.Coffee-c.g) > 0.5 || cup.Pucks != c.pucks {
@@ -42,7 +42,7 @@ func TestEveryRecipe(t *testing.T) {
 			if cup.MinTemp < minT || cup.MaxTemp > 96 {
 				t.Errorf("water %.1f..%.1f °C", cup.MinTemp, cup.MaxTemp)
 			}
-			if h.C.Stats().Drinks[c.id] != 1 {
+			if h.FW.Ctrl.Stats().Drinks[c.id] != 1 {
 				t.Errorf("not counted in stats")
 			}
 			noDamage(t, h.M)
@@ -51,7 +51,7 @@ func TestEveryRecipe(t *testing.T) {
 }
 
 func TestHotWaterNeedsNoBeans(t *testing.T) {
-	h := NewHarness()
+	h := NewBench()
 	h.M.Hopper = 0
 	h.M.BinPucks = BinCapacity
 	brew(t, h, controller.RecipeButton(controller.HotWater))
@@ -60,18 +60,7 @@ func TestHotWaterNeedsNoBeans(t *testing.T) {
 	}
 }
 
-// ---- bench helpers ----
-
-func benchBrew(t *testing.T, b *Bench, id controller.RecipeID) {
-	t.Helper()
-	b.M.Press(controller.RecipeButton(id))
-	if !b.RunUntil(1000, func(b *Bench) bool { return b.FW.Ctrl.Mode() == controller.ModeBrewing }) {
-		t.Fatalf("%v not started (fault %v)", id, b.FW.Ctrl.Fault())
-	}
-	if !b.RunUntil(10*60*1000, func(b *Bench) bool { return b.FW.Ctrl.Mode() == controller.ModeIdle }) {
-		t.Fatalf("%v not finished", id)
-	}
-}
+// ---- helpers ----
 
 func mustContain(t *testing.T, out string, want ...string) {
 	t.Helper()
@@ -89,7 +78,7 @@ func TestPrefsChangeTheDrink(t *testing.T) {
 	mustContain(t, b.Type("set temp 94.0"), "ok")
 	mustContain(t, b.Type("set dose 10"), "ok")
 	mustContain(t, b.Type("set shot 120"), "ok")
-	benchBrew(t, b, controller.Doppio)
+	brew(t, b, controller.RecipeButton(controller.Doppio))
 	c := b.M.Cup
 	t.Logf("cup %.1f ml %.1f g at %.1f..%.1f °C", c.Volume, c.Coffee, c.MinTemp, c.MaxTemp)
 	if math.Abs(c.Volume-72) > 2 || math.Abs(c.Coffee-20) > 0.5 {
@@ -121,7 +110,7 @@ func TestCorruptEEPROMFallsBackToDefaults(t *testing.T) {
 	if got := *b.FW.Ctrl.Prefs(); got != controller.DefaultPrefs {
 		t.Errorf("prefs after corruption: %+v", got)
 	}
-	benchBrew(t, b, controller.Doppio)
+	brew(t, b, controller.RecipeButton(controller.Doppio))
 	isDoppio(t, b.M.Cup)
 }
 
@@ -154,7 +143,7 @@ func TestWatchdogRecoversHungFirmware(t *testing.T) {
 	mustContain(t, b.Text(), "boot: watchdog")
 	// And the machine still works afterwards.
 	b.M.PlaceCup()
-	benchBrew(t, b, controller.Doppio)
+	brew(t, b, controller.RecipeButton(controller.Doppio))
 	isDoppio(t, b.M.Cup)
 }
 
@@ -176,11 +165,11 @@ func TestWithoutWatchdogACrashOverheats(t *testing.T) {
 
 func TestStatsCountAndPersist(t *testing.T) {
 	b := NewBench()
-	benchBrew(t, b, controller.Doppio)
+	brew(t, b, controller.RecipeButton(controller.Doppio))
 	b.M.PlaceCup()
-	benchBrew(t, b, controller.Doppio)
+	brew(t, b, controller.RecipeButton(controller.Doppio))
 	b.M.PlaceCup()
-	benchBrew(t, b, controller.Espresso)
+	brew(t, b, controller.RecipeButton(controller.Espresso))
 	b.M.CupPresent = false
 	b.M.Press(ButtonDoppio)
 	b.RunUntil(5*60*1000, func(b *Bench) bool { return b.FW.Ctrl.Fault() == controller.FaultNoCup })
@@ -217,7 +206,7 @@ func TestStatsCountAndPersist(t *testing.T) {
 
 func TestEventsStreamToSerial(t *testing.T) {
 	b := NewBench()
-	benchBrew(t, b, controller.Doppio)
+	brew(t, b, controller.RecipeButton(controller.Doppio))
 	mustContain(t, b.Text(), "boot: power on", "order Doppio", "grind 9.0", "shot pulled in", "Doppio ready, 60.")
 }
 
@@ -226,7 +215,7 @@ func TestEEPROMWearIsSmall(t *testing.T) {
 	b.E.Writes = 0 // first boot writes the factory recipes once; measure drinks only
 	for i := 0; i < 10; i++ {
 		b.M.PlaceCup()
-		benchBrew(t, b, controller.Espresso)
+		brew(t, b, controller.RecipeButton(controller.Espresso))
 	}
 	// Each drink rewrites only the stats bytes that changed.
 	perDrink := float64(b.E.Writes) / 10
@@ -239,12 +228,12 @@ func TestEEPROMWearIsSmall(t *testing.T) {
 // ---- power, standby and schedules ----
 
 func TestIdleTimeoutGoesToStandby(t *testing.T) {
-	h := NewHarness()
+	h := NewBench()
 	h.Run(31 * 60 * 1000)
-	if !h.C.Standby() || !h.Out.LedStandby {
+	if !h.FW.Ctrl.Standby() || !h.FW.Out.LedStandby {
 		t.Fatal("not in standby after 31 idle minutes")
 	}
-	if h.Out.Heater {
+	if h.FW.Out.Heater {
 		t.Error("heater on in standby")
 	}
 	h.Run(20 * 60 * 1000)
@@ -257,16 +246,16 @@ func TestIdleTimeoutGoesToStandby(t *testing.T) {
 }
 
 func TestCancelButtonTogglesStandby(t *testing.T) {
-	h := NewHarness()
+	h := NewBench()
 	h.Run(1000)
 	h.M.Press(ButtonCancel)
 	h.Run(500)
-	if !h.C.Standby() {
+	if !h.FW.Ctrl.Standby() {
 		t.Fatal("cancel while idle should switch off")
 	}
 	h.M.Press(ButtonCancel)
 	h.Run(500)
-	if h.C.Standby() {
+	if h.FW.Ctrl.Standby() {
 		t.Fatal("cancel in standby should switch on")
 	}
 }
@@ -312,7 +301,7 @@ func TestNoClockMeansNoScheduleButStillWorks(t *testing.T) {
 	mustContain(t, b.Type("time 2026-11-30 07:00"), "error: no clock fitted")
 	mustContain(t, b.Type("!c 99999 2"), "error: bad arguments")
 	mustContain(t, b.Type("time"), "no clock")
-	benchBrew(t, b, controller.Doppio)
+	brew(t, b, controller.RecipeButton(controller.Doppio))
 	isDoppio(t, b.M.Cup)
 }
 

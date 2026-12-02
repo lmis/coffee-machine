@@ -47,12 +47,11 @@ func (c *Cup) AvgTemp() float64 {
 
 // Faults that can be injected into the hardware.
 type Faults struct {
-	BrewerStuck   bool // motor turns but the piston does not move
-	HeaterWelded  bool // heater relay welded shut, always heating
-	HeaterDead    bool // heater never heats
-	SensorOpen    bool // thermistor disconnected
-	PumpDead      bool // pump never moves water
-	FlowMeterDead bool // flow meter never pulses
+	BrewerStuck  bool // motor turns but the piston does not move
+	HeaterWelded bool // heater relay welded shut, always heating
+	HeaterDead   bool // heater never heats
+	SensorOpen   bool // thermistor disconnected
+	PumpDead     bool // pump never moves water
 }
 
 // Machine is the simulated hardware.
@@ -82,8 +81,7 @@ type Machine struct {
 	button     controller.Button
 	buttonHold float64
 
-	Time        float64 // s since start
-	PumpSeconds float64
+	Time float64 // s since start
 
 	// Real-time clock: UTCStart is UTC (minutes since 2000-01-01) at
 	// Time == 0. NoRTC simulates a board without a working clock.
@@ -149,24 +147,6 @@ func (m *Machine) PlaceCup() {
 	m.Cup = Cup{}
 }
 
-// Sense produces what the controller's sensors would read right now.
-func (m *Machine) Sense(r *controller.Readings) {
-	*r = controller.Readings{}
-	if m.Faults.SensorOpen {
-		r.BoilerTemp = -400 // an open NTC reads as absurdly cold
-	} else {
-		r.BoilerTemp = int32(math.Round(m.SensorTemp * 10))
-	}
-	r.WaterLow = m.Tank < TankLowAt
-	r.BeansLow = m.Hopper < BeansLowAt
-	r.CupPresent = m.CupPresent
-	r.GroundsBinFull = m.BinPucks >= BinCapacity
-	r.BrewerPos = int32(math.Round(m.BrewerPos))
-	r.FlowTotal = uint32(m.FlowMeterMl * 10)
-	r.Button = m.Held()
-	r.Clock, r.ClockOK = m.Clock(), !m.NoRTC
-}
-
 // Step advances the physics by dt seconds with the given actuator commands.
 func (m *Machine) Step(dt float64, c *controller.Commands) {
 	m.Time += dt
@@ -211,7 +191,6 @@ func (m *Machine) Step(dt float64, c *controller.Commands) {
 
 	// Pump.
 	if c.Pump && !m.Faults.PumpDead && m.Tank > 0 {
-		m.PumpSeconds += dt
 		rate := FlowNoPuck
 		if m.Chamber > 0 {
 			rate = FlowThroughPuck
@@ -221,9 +200,7 @@ func (m *Machine) Step(dt float64, c *controller.Commands) {
 			v = 0 // dead-headed against a closed valve
 		}
 		m.Tank -= v
-		if !m.Faults.FlowMeterDead {
-			m.FlowMeterMl += v
-		}
+		m.FlowMeterMl += v
 		// Hot water leaves the boiler, cold water from the tank replaces it.
 		out := m.BoilerTemp
 		m.BoilerTemp += (AmbientTemp - m.BoilerTemp) * v / BoilerVolume

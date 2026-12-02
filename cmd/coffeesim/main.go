@@ -32,14 +32,14 @@ func main() {
 	}
 	button := controller.RecipeButton(id)
 
-	h := sim.NewHarness()
+	h := sim.NewBench()
 	if *warm {
-		h.RunUntil(10*60*1000, func(h *sim.Harness) bool { return h.Out.LedReady })
+		h.RunUntil(10*60*1000, func(h *sim.Bench) bool { return h.FW.Out.LedReady })
 		fmt.Printf("%6.1fs  ready, boiler %.1f °C\n", h.M.Time, h.M.BoilerTemp)
 	}
 
 	var last string
-	h.Observer = func(h *sim.Harness) {
+	h.Observer = func(h *sim.Bench) {
 		s := describe(h)
 		if s != last {
 			fmt.Printf("%6.1fs  %-34s boiler %5.1f °C  brewer %3.0f%%  cup %5.1f ml\n",
@@ -66,16 +66,16 @@ func main() {
 	fmt.Printf("Water:    %.1f–%.1f °C, avg %.1f °C\n", c.MinTemp, c.MaxTemp, c.AvgTemp())
 	fmt.Printf("Spilled:  %.1f ml water, %.1f g grounds\n", h.M.SpilledWater, h.M.SpilledGrounds)
 	fmt.Printf("Bin:      %d pucks\n", h.M.BinPucks)
-	if h.C.Fault() != controller.FaultNone {
+	if h.FW.Ctrl.Fault() != controller.FaultNone {
 		os.Exit(1)
 	}
 }
 
-func describe(h *sim.Harness) string {
-	switch h.C.Mode() {
+func describe(h *sim.Bench) string {
+	switch h.FW.Ctrl.Mode() {
 	case controller.ModeBrewing:
-		st := h.C.CurrentStep()
-		s := fmt.Sprintf("%s: %s", h.C.Recipe().Name(), st.Op)
+		st := h.FW.Ctrl.CurrentStep()
+		s := fmt.Sprintf("%s: %s", h.FW.Ctrl.Recipe().Name(), st.Op)
 		switch st.Op {
 		case controller.OpHeat:
 			s += fmt.Sprintf(" to %.1f °C", float64(st.Arg)/10)
@@ -84,20 +84,20 @@ func describe(h *sim.Harness) string {
 		case controller.OpExtract, controller.OpHotWater:
 			s += fmt.Sprintf(" %.0f ml", float64(st.Arg)/10)
 		}
-		if h.Out.LedNeedCup {
+		if h.FW.Out.LedNeedCup {
 			s += " (need cup)"
 		}
 		return s
 	case controller.ModeCleanup:
-		return "cleanup after " + h.C.Fault().String()
+		return "cleanup after " + h.FW.Ctrl.Fault().String()
 	case controller.ModeHalted:
-		return "HALTED: " + h.C.Fault().String()
+		return "HALTED: " + h.FW.Ctrl.Fault().String()
 	}
 	return "idle"
 }
 
-func outcome(h *sim.Harness) string {
-	if f := h.C.Fault(); f != controller.FaultNone {
+func outcome(h *sim.Bench) string {
+	if f := h.FW.Ctrl.Fault(); f != controller.FaultNone {
 		return "FAILED (" + f.String() + ")"
 	}
 	return "enjoy your coffee ☕"

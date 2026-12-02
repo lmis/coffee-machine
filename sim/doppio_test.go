@@ -4,31 +4,38 @@ import (
 	"math"
 	"testing"
 
+	"github.com/lmis/coffee-machine/board"
 	"github.com/lmis/coffee-machine/controller"
 )
 
 // order presses a button and waits for the controller to start brewing.
-func order(t *testing.T, h *Harness, button controller.Button) {
+func order(t *testing.T, h *Bench, button controller.Button) {
 	t.Helper()
 	h.M.Press(button)
 	if !h.RunUntil(500, Busy) {
-		t.Fatalf("machine did not start brewing (fault: %v)", h.C.Fault())
+		t.Fatalf("machine did not start brewing (fault: %v)", h.FW.Ctrl.Fault())
 	}
 }
 
 // brew orders a drink and waits for the machine to finish.
-func brew(t *testing.T, h *Harness, button controller.Button) {
+func brew(t *testing.T, h *Bench, button controller.Button) {
 	t.Helper()
 	order(t, h, button)
 	if !h.RunUntil(10*60*1000, Idle) {
-		t.Fatalf("drink not finished after 10 minutes; step %v", h.C.CurrentStep().Op)
+		t.Fatalf("drink not finished after 10 minutes; step %v", h.FW.Ctrl.CurrentStep().Op)
 	}
 }
+
+// MaxDrip is the most water one control tick of pumping can spill (6 ml/s
+// through an empty chamber for 10 ms is 0.06 ml).
+const MaxDrip = 0.1
 
 // noDamage checks that nothing ended up anywhere but in the cup.
 func noDamage(t *testing.T, m *Machine) {
 	t.Helper()
-	if m.SpilledWater > 0 {
+	// The firmware updates its outputs every control tick (10 ms), so a cup
+	// pulled mid-tick can catch at most one tick of flow: a drip.
+	if m.SpilledWater > MaxDrip {
 		t.Errorf("spilled %.1f ml of water", m.SpilledWater)
 	}
 	if m.SpilledGrounds > 0 {
@@ -60,16 +67,22 @@ func isDoppio(t *testing.T, cup Cup) {
 }
 
 func TestDoppioFromColdStart(t *testing.T) {
-	h := NewHarness()
+	h := NewBench()
 	brew(t, h, ButtonDoppio)
 
 	isDoppio(t, h.M.Cup)
 	noDamage(t, h.M)
-	if f := h.C.Fault(); f != controller.FaultNone {
+	if f := h.FW.Ctrl.Fault(); f != controller.FaultNone {
 		t.Errorf("fault %v", f)
 	}
-	if h.C.DrinksMade() != 1 {
-		t.Errorf("drinks made = %d", h.C.DrinksMade())
+	if h.FW.Ctrl.DrinksMade() != 1 {
+		t.Errorf("drinks made = %d", h.FW.Ctrl.DrinksMade())
+	}
+	if h.W.ShootThru != 0 {
+		t.Errorf("H-bridge shoot-through %d times", h.W.ShootThru)
+	}
+	if h.W.LEDs&board.LedReady == 0 {
+		t.Errorf("ready light off after brewing: LEDs %08b", h.W.LEDs)
 	}
 	if h.M.BinPucks != 2 {
 		t.Errorf("bin has %d pucks, want 2", h.M.BinPucks)
@@ -84,7 +97,7 @@ func TestDoppioFromColdStart(t *testing.T) {
 }
 
 func TestEspresso(t *testing.T) {
-	h := NewHarness()
+	h := NewBench()
 	brew(t, h, ButtonEspresso)
 	c := h.M.Cup
 	if math.Abs(c.Volume-30) > 1.5 || math.Abs(c.Coffee-9) > 0.3 || c.Pucks != 1 {
@@ -94,9 +107,9 @@ func TestEspresso(t *testing.T) {
 }
 
 func TestDoppioWhenAlreadyHotIsQuick(t *testing.T) {
-	h := NewHarness()
+	h := NewBench()
 	h.Run(3 * 60 * 1000) // warm up
-	if !h.Out.LedReady {
+	if !h.FW.Out.LedReady {
 		t.Fatalf("not ready after warm-up, boiler %.1f °C", h.M.BoilerTemp)
 	}
 	start := h.M.Time
@@ -109,14 +122,14 @@ func TestDoppioWhenAlreadyHotIsQuick(t *testing.T) {
 }
 
 func TestManyDoppiosInARow(t *testing.T) {
-	h := NewHarness()
+	h := NewBench()
 	for i := 0; i < 4; i++ {
 		h.M.PlaceCup()
 		brew(t, h, ButtonDoppio)
 		isDoppio(t, h.M.Cup)
 	}
 	noDamage(t, h.M)
-	if h.C.DrinksMade() != 4 || h.M.BinPucks != 8 {
-		t.Errorf("made %d drinks, %d pucks in bin", h.C.DrinksMade(), h.M.BinPucks)
+	if h.FW.Ctrl.DrinksMade() != 4 || h.M.BinPucks != 8 {
+		t.Errorf("made %d drinks, %d pucks in bin", h.FW.Ctrl.DrinksMade(), h.M.BinPucks)
 	}
 }

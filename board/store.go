@@ -72,9 +72,6 @@ func (w *recWriter) u8(b byte) { w.crc = crc8(w.crc, b); w.raw(b) }
 //go:noinline
 func (w *recWriter) u16(v uint16) { w.u8(byte(v)); w.u8(byte(v >> 8)) }
 
-//go:noinline
-func (w *recWriter) u32(v uint32) { w.u16(uint16(v)); w.u16(uint16(v >> 16)) }
-
 // recReader is the matching reader.
 type recReader struct {
 	e    EEPROM
@@ -92,9 +89,6 @@ func (r *recReader) u8() byte {
 
 //go:noinline
 func (r *recReader) u16() uint16 { return uint16(r.u8()) | uint16(r.u8())<<8 }
-
-//go:noinline
-func (r *recReader) u32() uint32 { return uint32(r.u16()) | uint32(r.u16())<<16 }
 
 // bytes writes a value's memory as-is. Each board only ever reads back its
 // own EEPROM, so the struct layout of its own architecture is fine, and it
@@ -203,14 +197,6 @@ func (st *StatsStore) Load(s *controller.Stats) {
 	}
 }
 
-// LoadStats is a convenience for tests and tools.
-func LoadStats(e EEPROM) (*StatsStore, controller.Stats) {
-	st := &StatsStore{e: e}
-	var s controller.Stats
-	st.Load(&s)
-	return st, s
-}
-
 // Save writes the counters to the older slot.
 func (st *StatsStore) Save(s *controller.Stats) {
 	st.seq++
@@ -239,13 +225,6 @@ type FaultEntry struct {
 type FaultLog struct {
 	e    EEPROM
 	next uint16 // sequence number for the next entry
-}
-
-// OpenFaultLog finds where the ring left off.
-func OpenFaultLog(e EEPROM) *FaultLog {
-	l := &FaultLog{}
-	l.Open(e)
-	return l
 }
 
 // Open finds where the ring left off, in place.
@@ -294,15 +273,6 @@ func (l *FaultLog) End() uint16 { return l.next }
 func (l *FaultLog) Get(seq uint16) (FaultEntry, bool) {
 	e := l.slot(seq % faultSlots)
 	return e, e.Seq == seq
-}
-
-// Each calls f for every stored entry, oldest first (desktop convenience).
-func (l *FaultLog) Each(f func(FaultEntry)) {
-	for s := l.First(); s < l.End(); s++ {
-		if e, ok := l.Get(s); ok {
-			f(e)
-		}
-	}
 }
 
 // Clear erases the fault log.

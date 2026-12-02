@@ -165,6 +165,9 @@ type Bench struct {
 
 	Reboots int
 	bootAt  uint32
+
+	// Observer is called after every step, e.g. to check invariants.
+	Observer func(b *Bench)
 }
 
 // NewBench builds a cold machine wired to freshly booted firmware.
@@ -184,7 +187,8 @@ func (b *Bench) boot(r controller.BootReason) {
 	b.Hung = false
 	b.bootAt = b.Now
 	b.W.LastKick = b.Now
-	b.FW = board.NewFirmware(b.W, b.E, &b.Serial, r)
+	b.FW = &board.Firmware{}
+	b.FW.Init(b.W, b.E, &b.Serial, r)
 }
 
 // PowerCycle switches the machine off and on again. The boiler keeps its
@@ -232,6 +236,9 @@ func (b *Bench) Step() {
 	cmd := b.W.Commands()
 	b.M.Step(0.001, &cmd)
 	b.Now++
+	if b.Observer != nil {
+		b.Observer(b)
+	}
 }
 
 // Run advances ms milliseconds.
@@ -251,3 +258,9 @@ func (b *Bench) RunUntil(maxMs uint32, cond func(b *Bench) bool) bool {
 	}
 	return false
 }
+
+// Idle reports whether the controller is waiting for an order.
+func Idle(b *Bench) bool { return b.FW.Ctrl.Mode() == controller.ModeIdle }
+
+// Busy reports whether the controller is making a drink or cleaning up.
+func Busy(b *Bench) bool { return !Idle(b) }

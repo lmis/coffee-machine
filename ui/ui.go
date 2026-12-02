@@ -112,9 +112,6 @@ func New() *UI {
 	return u
 }
 
-// Dirty reports whether the screen needs redrawing.
-func (u *UI) Dirty() bool { return u.dirty }
-
 // Screen names the current screen (for tests and the web bench).
 func (u *UI) Screen() string {
 	switch u.scr {

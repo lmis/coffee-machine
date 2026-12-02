@@ -90,14 +90,6 @@ type Firmware struct {
 	logSeq    uint32
 }
 
-// NewFirmware allocates and boots firmware (for the desktop; the Arduino
-// uses Init on a static variable).
-func NewFirmware(p Pins, e EEPROM, out Writer, reason controller.BootReason) *Firmware {
-	f := &Firmware{}
-	f.Init(p, e, out, reason)
-	return f
-}
-
 // Init boots the firmware in place: every output off, settings and
 // counters loaded from EEPROM, boot reason recorded.
 func (f *Firmware) Init(p Pins, e EEPROM, out Writer, reason controller.BootReason) {
@@ -136,9 +128,6 @@ func (f *Firmware) allOff() {
 
 // Input feeds one byte received on the serial port to the console.
 func (f *Firmware) Input(b byte) { f.console.Input(b) }
-
-// FaultLog gives access to the persisted fault log.
-func (f *Firmware) FaultLog() *FaultLog { return &f.faults }
 
 // Poll must be called as often as possible (at least every millisecond)
 // with a free-running millisecond clock. It reports whether the
